@@ -47,14 +47,14 @@ Most people should not. The hosted version is the same program with the setup do
 | Setup | **Two clicks.** Link your computer and Telegram from your account | Create a Telegram bot with BotFather, save its token on your computer, connect it yourself |
 | Time to first message | About five minutes | As long as the steps below take you |
 | Bot to build, keys to keep | **None** | Your own bot and its token |
-| Briefs on what finished and what needs you | Yes | Yes |
-| Start and Skip buttons | Yes | Yes |
-| Start new work with a plain sentence | Yes | Yes |
-| Understands what a sentence means: new work, a follow up, or a yes | **Yes** | No. Every message starts a new session |
-| Follow ups go into the session already doing that job | **Yes** | No |
-| Approve a proposed step in your own words, with an instruction added | **Yes** | Buttons only |
-| Daily request limit and quiet hours managed for you | **Yes** | A daily limit you set in a file |
-| Text message | Coming soon | No |
+| Briefs on what finished and what needs you | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
+| Start and Skip buttons | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
+| Start new work with a plain sentence | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
+| Understands what a sentence means: new work, a follow up, or a yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | <img src="assets/no.svg" width="16" height="16" alt="No" align="top"> No. Every message starts a new session |
+| Follow ups go into the session already doing that job | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | <img src="assets/no.svg" width="16" height="16" alt="No" align="top"> No |
+| Approve a proposed step in your own words, with an instruction added | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | <img src="assets/no.svg" width="16" height="16" alt="No" align="top"> Buttons only |
+| Daily request limit and quiet hours managed for you | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | <img src="assets/no.svg" width="16" height="16" alt="No" align="top"> A daily limit you set in a file |
+| Text message | Coming soon | <img src="assets/no.svg" width="16" height="16" alt="No" align="top"> No |
 | Help when a step fails | **Setup help by email** | The issues page here |
 
 <p align="center">
