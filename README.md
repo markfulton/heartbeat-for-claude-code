@@ -32,7 +32,7 @@ Heartbeat changes that:
 
 - **It messages you first.** Through the day it reads what your sessions and scheduled routines did and sends a short brief to Telegram: what finished and what needs you.
 - **It proposes the next step.** When there is a next step worth doing, it arrives with a Start button and a Skip button.
-- **Your reply starts real work.** A tap or a plain sentence opens a real session in the Claude desktop app on your own computer, on your own Claude plan. The result comes back to the same chat.
+- **Your reply starts real work.** A tap or a plain sentence opens a real session in the Claude desktop app on your own computer, on your own Claude plan. A summary comes back to the same chat.
 - **You stay in control.** Every session started from your phone is told not to spend money, post, message other people or change settings, and a push or a deploy waits for your reply.
 
 ## Two ways to run it
@@ -108,7 +108,7 @@ If step 2 to step 5 is more than you wanted to do, [the hosted version skips the
 
 | File | What it is |
 |---|---|
-| `listener.mjs` | The background listener. Starts sessions and sends results back |
+| `listener.mjs` | The background listener. Starts sessions and sends a summary back |
 | `transport.mjs` | How the computer reaches your phone: the hosted service, or your own Telegram bot |
 | `telegram-setup.mjs` | Connects your own bot in standalone mode |
 | `connect.mjs` | Connects the computer to a hosted account with a one time code |
@@ -137,7 +137,7 @@ The program on your computer is open. The service that links your phone in two c
 Yes, both ways. The sessions it starts and its scheduled check ins run on your own Claude plan.
 
 **What leaves my computer?**
-In standalone mode, the briefs, your requests and the results pass through Telegram and nothing else. In the hosted version they also pass through the Heartbeat service. The work itself always runs on your computer.
+In standalone mode, the briefs, your requests and the summaries pass through Telegram and nothing else. In the hosted version they also pass through the Heartbeat service. The work itself always runs on your computer.
 
 **Does it work on a Mac, or with another agent?**
 Heartbeat runs on Windows with Claude Code in the Claude desktop app today. Mac comes later.
