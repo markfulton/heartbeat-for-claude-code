@@ -140,7 +140,7 @@ Yes, both ways. The sessions it starts and its scheduled check ins run on your o
 In standalone mode, the briefs, your requests and the results pass through Telegram and nothing else. In the hosted version they also pass through the Heartbeat service. The work itself always runs on your computer.
 
 **Does it work on a Mac, or with another agent?**
-Not yet. It is built and proven on Windows with Claude Code in the Claude desktop app.
+Heartbeat runs on Windows with Claude Code in the Claude desktop app today. Mac comes later.
 
 **Can I move from standalone to hosted later?**
 Yes. Get a connect code from your Heartbeat page and ask your agent to connect with it. Your settings are kept.
