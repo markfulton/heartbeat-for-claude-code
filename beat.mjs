@@ -93,7 +93,7 @@ try {
   let nextP = 1;
   for (const f of fs.readdirSync(path.join(STATE, "proposals"))) { const m = f.match(/^P(\d+)\.json$/); if (m) nextP = Math.max(nextP, Number(m[1]) + 1); }
   let openToday = 0; const today = new Date(now).toLocaleDateString("sv-SE");
-  for (const f of fs.readdirSync(path.join(STATE, "proposals"))) { if (!f.endsWith(".json")) continue; try { const p = JSON.parse(fs.readFileSync(path.join(STATE, "proposals", f), "utf8")); if ((p.made || "").startsWith(today)) openToday++; } catch {} }
+  for (const f of fs.readdirSync(path.join(STATE, "proposals"))) { if (!f.endsWith(".json")) continue; try { const p = JSON.parse(fs.readFileSync(path.join(STATE, "proposals", f), "utf8")); if ((p.made || "").startsWith(today) && p.source !== "ambition") openToday++; } catch {} }
 
   const out = [];
   out.push(`BEAT ${beat} at ${hhmm(now)} since ${hhmm(since)} | ${rows.length} session(s) changed: ${working.length} working, ${rows.length - working.length} routine`);

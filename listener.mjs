@@ -209,6 +209,16 @@ function recentContext(exceptCode) {
   return items.slice(0, 5).map((i) => i.line).join("\n");
 }
 
+function markDeclined(code) {
+  const file = path.join(PROPOSALS, `${code}.json`);
+  try {
+    const p = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (p.status !== "open") return;
+    p.status = "declined"; p.declined_at = stamp(); fs.writeFileSync(file, JSON.stringify(p, null, 2));
+    log(`${code}: skipped on the phone`);
+  } catch {}
+}
+
 async function reportStartFailure(code, file, p, out) {
   p.status = "failed"; p.error = clean(out.split("\n").filter(Boolean).pop() || "start failed", 200); fs.writeFileSync(file, JSON.stringify(p, null, 2));
   log(`${code}: start failed: ${p.error}`);
@@ -357,6 +367,8 @@ for (;;) {
         if (failures) log(`poll ok again after ${failures} failures`);
         failures = 0; health.failures = 0; health.lastPollOk = stamp();
         const list = r.json?.approvals ?? (r.json?.approved ?? []).map((code) => ({ code, note: null }));
+        // A suggestion you skipped on your phone is marked here, so Ambitious mode does not offer it again soon.
+        for (const code of r.json?.declined ?? []) if (/^P\d{1,4}$/i.test(String(code))) markDeclined(String(code).toUpperCase());
         for (const a of list) if (/^P\d{1,4}$/i.test(String(a.code))) { mark("starting work"); await start(String(a.code).toUpperCase(), a.note || ""); }
         for (const q of r.json?.requests ?? []) {
           if (/^R\d{1,4}$/.test(String(q.code))) { mark("starting work"); await startRequest(q); }
