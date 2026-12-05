@@ -32,6 +32,7 @@ Heartbeat changes that:
 
 - **It messages you first.** Through the day it reads what your sessions and scheduled routines did and sends a short brief to Telegram: what finished and what needs you.
 - **It proposes the next step.** When there is a next step worth doing, it arrives with a Start button and a Skip button.
+- **Ambitious mode works toward your goals.** Setup asks what you are building and how you plan to reach customers. With Ambitious mode on, Heartbeat suggests 1 to 3 next steps toward those goals, 1 to 3 times a day at the times you pick. Each one names the goal it serves.
 - **Your reply starts real work.** A tap or a plain sentence opens a real session in the Claude desktop app on your own computer, on your own Claude plan. A summary comes back to the same chat.
 - **You stay in control.** Every session started from your phone is told not to spend money, post, message other people or change settings, and a push or a deploy waits for your reply.
 
@@ -50,6 +51,7 @@ Most people should not. The hosted version is the same program with the setup do
 | Briefs on what finished and what needs you | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Start and Skip buttons | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Start new work with a plain sentence | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
+| Ambitious mode: next steps toward your goals, up to 3 times a day | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Understands what a sentence means: new work, a follow up, or a yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | <img src="assets/no.svg" width="16" height="16" alt="No" align="top"> No. Every message starts a new session |
 | Follow ups go into the session already doing that job | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | <img src="assets/no.svg" width="16" height="16" alt="No" align="top"> No |
 | Approve a proposed step in your own words, with an instruction added | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | Buttons only |
@@ -91,7 +93,7 @@ The steps for the open source version. Your agent does most of them, and it will
 3. Open the extracted folder in the Claude desktop app, in the Code tab, and send: **Set up Heartbeat in standalone mode with my own Telegram bot.**
 4. When your agent asks, save the bot token, alone, in a text file named `telegram-token.txt` in the `Heartbeat\state` folder. Save the file yourself. Do not paste the token into the chat.
 5. Open your new bot in Telegram and press Start, so the setup can learn which chat is yours.
-6. Answer your agent's questions: a yes to start the listener when you sign in, how often the check in should run, and which folder new work should open in.
+6. Answer your agent's questions: a yes to start the listener when you sign in, how often the check in should run, which folder new work should open in, what your goals are, and whether you want Ambitious mode on.
 7. Read the first brief it writes. It starts in shadow mode, where nothing is sent, and goes live on your yes.
 8. If you want to start work by message, ask your agent to turn on `workByMessage`.
 
@@ -114,9 +116,22 @@ If step 2 to step 5 is more than you wanted to do, [the hosted version skips the
 | `connect.mjs` | Connects the computer to a hosted account with a one time code |
 | `beat.mjs` | Reads what your sessions did since the last check. No model tokens |
 | `routine.md` | The scheduled check in that writes the brief and the proposals |
+| `ambition.mjs` | Ambitious mode: reads your goals, decides when suggestions are due and refuses repeats. No model tokens |
+| `send-brief.mjs` | Sends the brief, with any suggestions and their Start and Skip buttons |
 | `start-session.ps1`, `send-to-session.ps1` | Open a session in the desktop app, or put a message into one |
 | `install.mjs` | Copies the files, starts the listener at sign in, and removes it again |
 | `CLAUDE.md` | The setup steps your agent follows |
+
+## Ambitious mode
+
+Setup asks for your goals and whether you want Ambitious mode on. It is off unless you say yes.
+
+- Your goals live in a file on your computer, `Heartbeat\state\goals.md`. Change them any time.
+- You pick 1 to 3 times a day. At each one Heartbeat suggests 1 to 3 next steps, and every suggestion names the goal it serves.
+- Nothing is suggested twice. A suggestion you skip is not offered again for 14 days.
+- A suggestion never starts by itself. Press Start and the work begins on your computer, under the same limits as every other session.
+- To turn it on or off later, open the Heartbeat folder in the Claude desktop app and send: **Turn on Ambitious mode.** or **Turn off Ambitious mode.** It cannot be turned on or off by message.
+- It uses your Claude plan on each suggestion run.
 
 ## Safety
 

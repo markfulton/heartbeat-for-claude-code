@@ -7,6 +7,7 @@
 //
 // Usage:
 //   node ambition.mjs on [--times 09:00,15:00] [--per-day 6]   turn it on (creates state\goals.md if missing)
+//   node ambition.mjs goals                                    create state\goals.md if missing, change nothing else
 //   node ambition.mjs off                                      turn it off
 //   node ambition.mjs status                                   what is set and why a run is or is not due
 //   node ambition.mjs due [--now]                              for the check in: is a run due, and the context for it
@@ -300,6 +301,14 @@ function cmdOn(args) {
   console.log(g.list.length ? `Goals: ${g.list.map((x) => x.name).join(", ")}.` : `No goal is written yet. Nothing is suggested until state\\goals.md has at least one goal.`);
 }
 
+function cmdGoals() {
+  fs.mkdirSync(STATE, { recursive: true });
+  if (!fs.existsSync(GOALS)) fs.writeFileSync(GOALS, GOALS_TEMPLATE);
+  const g = goals();
+  console.log(`Goals file: ${GOALS}`);
+  console.log(g.list.length ? `Goals written: ${g.list.map((x) => x.name).join(", ")}.` : "No goal is written in it yet.");
+}
+
 function cmdOff() {
   const cfg = readJson(CONFIG, {}) ?? {};
   cfg.ambitious = { ...(cfg.ambitious && typeof cfg.ambitious === "object" ? cfg.ambitious : {}), on: false };
@@ -415,7 +424,7 @@ function cmdCommit() {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const [command, ...args] = process.argv.slice(2);
-  const commands = { on: cmdOn, off: cmdOff, status: cmdStatus, due: cmdDue, commit: cmdCommit };
-  if (!commands[command]) { console.log("usage: node ambition.mjs on [--times 09:00,15:00] [--per-day 6] | off | status | due [--now] | commit"); process.exit(2); }
+  const commands = { on: cmdOn, goals: cmdGoals, off: cmdOff, status: cmdStatus, due: cmdDue, commit: cmdCommit };
+  if (!commands[command]) { console.log("usage: node ambition.mjs on [--times 09:00,15:00] [--per-day 6] | goals | off | status | due [--now] | commit"); process.exit(2); }
   try { commands[command](args); } catch (e) { console.log(`ERROR ${e.message}`); process.exit(1); }
 }

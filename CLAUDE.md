@@ -57,7 +57,25 @@ Then tell them, in these words or close to them:
 - Sessions started from your phone run under the permission mode your app is set to. The limits Heartbeat gives each session are instructions, not a lock. Do not leave the app in a mode that skips all permission prompts.
 - If you never want a push or a deploy to be approved by message, say so and I will set `deployByMessage` to false in `state/config.json`.
 
-## 7. Prove it
+## 7. Goals and Ambitious mode
+
+Every setup asks for goals. Ambitious mode is their choice.
+
+1. Run `node ambition.mjs goals`. It creates `state/goals.md`.
+2. Ask for their goals in their own words, one question at a time: what they are building and what finished looks like (the project goal), then who it is for and how they plan to reach them (the go to market goal). Either may be left out, and they may add others. Write each under its own `## ` heading in `state/goals.md`, in their words, replacing the lines in brackets. Keep a heading to 20 characters or fewer. If a goal's work lives in a folder other than the one from step 6, put that folder's name, exactly as the app shows it, on that goal's `Folder:` line.
+3. Ask whether there is anything they never want suggested and list it under `## Do not suggest`.
+4. Ask, in these words or close to them: "Do you want Ambitious mode on? With it, Heartbeat suggests 1 to 3 next steps toward your goals, 1 to 3 times a day, each with a Start button. Nothing starts until you press Start. It uses your Claude plan on each of those runs." On a no, leave it off and go to step 8; the goals are kept for later.
+5. On a yes, ask at what times they want suggestions, 1 to 3 times a day. Run `node ambition.mjs on --times 09:00,15:00` with their times on a 24 hour clock. A time is served by the first check in at or after it, so with a check in every 30 minutes the suggestions arrive within 30 minutes of the time.
+6. Run `node ambition.mjs status` and read it back to them. The first suggestions arrive at the next time they chose, once Heartbeat is live (step 8).
+
+If Ambitious mode is on, tell them, in these words or close to them:
+
+- Nothing is suggested twice. A suggestion you skip is not offered again for 14 days.
+- A suggestion starts work only when you press Start, and that session has the same limits as every other: it cannot spend, post, message other people, or change settings, ad accounts, scheduled tasks or credentials.
+- Your goals stay in a file on this computer. Say "Update my Heartbeat goals" here any time.
+- To turn it off, say "Turn off Ambitious mode" here (`node ambition.mjs off`; the goals are kept). To turn it on later, say "Turn on Ambitious mode" here. It cannot be turned on or off by message.
+
+## 8. Prove it
 
 1. Run the check in once and show them `state/brief-latest.md`.
 2. Ask whether to switch to live. Only on a yes, set `"mode": "live"` in `state/config.json`.
@@ -65,26 +83,9 @@ Then tell them, in these words or close to them:
 
 If it does not, read `state/listener.alive` (rewritten every 10 seconds while the listener is healthy, with the time of its last good poll), then `state/listener.log` and `state/watchdog.log`, and say what they show. If the club says the computer is off or asleep while it is on, the listener is not polling: those three files say why.
 
-## 8. Ambitious mode (optional, off until they ask)
-
-Offer it once, in two lines: with Ambitious mode on, Heartbeat also suggests 1 to 3 next steps toward their goals, 1 to 3 times a day, each with a Start button. It uses their Claude plan on each of those runs. Set it up only on a yes, or later when they say "Turn on Ambitious mode".
-
-1. Run `node ambition.mjs on`. It creates `state/goals.md`.
-2. Ask for their goals in their own words, one question at a time: what they are building and what finished looks like (the project goal), then who it is for and how they plan to reach them (the go to market goal). Either may be left out, and they may add others. Write each under its own `## ` heading in `state/goals.md`, in their words, replacing the lines in brackets. If a goal's work lives in a folder other than the one from step 6, put that folder's name, exactly as the app shows it, on that goal's `Folder:` line.
-3. Ask whether there is anything they never want suggested and list it under `## Do not suggest`.
-4. Ask at what times they want suggestions, 1 to 3 times a day. Run `node ambition.mjs on --times 09:00,15:00` with their times on a 24 hour clock. A time is served by the first check in at or after it, so with a check in every 30 minutes the suggestions arrive within 30 minutes of the time.
-5. Run `node ambition.mjs status` and read it back to them. The first suggestions arrive at the next time they chose.
-
-Tell them, in these words or close to them:
-
-- Nothing is suggested twice. A suggestion you skip is not offered again for 14 days.
-- A suggestion starts work only when you press Start, and that session has the same limits as every other: it cannot spend, post, message other people, or change settings, ad accounts, scheduled tasks or credentials.
-- Your goals stay in a file on this computer. Say "Update my Heartbeat goals" here any time.
-- To turn it off, say "Turn off Ambitious mode" here (`node ambition.mjs off`; the goals are kept). It cannot be turned on or off by message.
-
 ## Updating
 
-Download the newest package (from the Heartbeat page, or from GitHub for the open source version), open it, and run steps 2 and 4. Settings in `state` are kept. Then replace the text of the `heartbeat-check-in` scheduled task with the new `routine.md` (with `{{HOME_DIR}}` filled in as in step 5), because the task holds its own copy. `CHANGELOG.md` says what changed.
+Download the newest package (from the Heartbeat page, or from GitHub for the open source version), open it, and run steps 2 and 4. Settings in `state` are kept. If `state/goals.md` does not exist yet, run step 7. Then replace the text of the `heartbeat-check-in` scheduled task with the new `routine.md` (with `{{HOME_DIR}}` filled in as in step 5), because the task holds its own copy. `CHANGELOG.md` says what changed.
 
 ## Removing
 
