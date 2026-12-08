@@ -52,6 +52,7 @@ Most people should not. The hosted version is the same program with the setup do
 | Start and Skip buttons | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Start new work with a plain sentence | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Ambitious mode: next steps toward your goals, up to 3 times a day | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
+| Pictures with your updates: up to 3 images with a summary | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Understands what a sentence means: new work, a follow up, or a yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | <img src="assets/no.svg" width="16" height="16" alt="No" align="top"> No. Every message starts a new session |
 | Follow ups go into the session already doing that job | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | <img src="assets/no.svg" width="16" height="16" alt="No" align="top"> No |
 | Approve a proposed step in your own words, with an instruction added | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> **Yes** | Buttons only |
@@ -107,10 +108,12 @@ If step 2 to step 5 is more than you wanted to do, [the hosted version skips the
 - A check once a minute restarts the listener if it ever stops, so a reply from your phone is not left waiting.
 - When you approve or ask for something, it opens a session in the desktop app by filling in the message box and pressing Send, the same as you would.
 - A scheduled check in reads your recent session history and writes you a short brief. It uses your Claude plan each time it runs.
+- A session can send up to 3 pictures with its summary, such as a screenshot of a page that just went live or a chart. They arrive in Telegram right after the message.
 
 | File | What it is |
 |---|---|
 | `listener.mjs` | The background listener. Starts sessions and sends a summary back |
+| `images.mjs`, `shrink-image.ps1` | Pictures sent with a summary: finds up to 3 a session saved and makes a large one smaller before it is sent |
 | `transport.mjs` | How the computer reaches your phone: the hosted service, or your own Telegram bot |
 | `telegram-setup.mjs` | Connects your own bot in standalone mode |
 | `connect.mjs` | Connects the computer to a hosted account with a one time code |
@@ -139,6 +142,8 @@ Setup asks for your goals and whether you want Ambitious mode on. It is off unle
 - Those are instructions to the session, not a lock. Your app's permission mode is what enforces anything. Keep permission prompts on.
 - In standalone mode only the chat that set the computer up is obeyed. A bot is public, so anyone else who messages it gets one line and nothing happens.
 - Starting work by message is off until you turn it on.
+- Every session is told to look at each picture before it sends it, and never to capture a page that shows a key, a password, billing details or a customer's personal data. To turn pictures off, set `"sendImages": false` in `Heartbeat\state\config.json`.
+- Heartbeat reads text only for now. A photo you send to it is not read.
 - Anyone holding your unlocked phone can message your computer. Leave work by message off if other people use it.
 - To stop it at once, create an empty file named `PAUSED` in the `Heartbeat\state` folder.
 - Tokens stay in `Heartbeat\state` on your computer and are never printed. Do not commit that folder anywhere.

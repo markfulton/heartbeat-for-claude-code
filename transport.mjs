@@ -13,6 +13,8 @@
 //                                                 button under each proposal it names
 //   { op: "poll" }                                what you approved or asked for since the last poll
 //   { op: "result", code, state, result? }        what happened to a piece of work
+//   { op: "photo", ref, image, mime, caption? }   one picture (base64, PNG or JPEG, under 3 MB) sent
+//                                                 after the message it belongs to. Telegram only.
 //
 // Standalone mode keeps everything on this computer: the bot token and your chat id live in
 // state/telegram.json, which is never printed. It handles button taps and plain requests. It does
@@ -29,6 +31,11 @@ const TELEGRAM = path.join(STATE, "telegram.json");
 const PROPOSALS = path.join(STATE, "proposals");
 const REQUESTS = path.join(STATE, "requests");
 const CALL_HARD_MS = 30000;
+// A picture is a few megabytes going up, so that one call is given longer.
+const PHOTO_HARD_MS = 90000;
+// Where Telegram is. The override is for the package's own tests and is honoured only for this computer itself.
+const TELEGRAM_API = /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.HEARTBEAT_TELEGRAM_API || "") ? process.env.HEARTBEAT_TELEGRAM_API : "https://api.telegram.org";
+const IMAGE_IN = "Heartbeat reads text only for now, so that image did not come through. Send it to me in words.";
 const DEFAULT_REQUESTS_PER_DAY = 20;
 
 const readJson = (file, fallback = null) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; } };
@@ -42,7 +49,8 @@ export function mode() {
 /** One call to your phone's side, whichever way this computer is connected. Returns { status, json }. */
 export function call(payload) {
   let timer;
-  const hard = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer after ${CALL_HARD_MS / 1000}s`)), CALL_HARD_MS); });
+  const limit = payload?.op === "photo" ? PHOTO_HARD_MS : CALL_HARD_MS;
+  const hard = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer after ${limit / 1000}s`)), limit); });
   const run = mode() === "standalone" ? standalone(payload) : hosted(payload);
   return Promise.race([run, hard]).finally(() => clearTimeout(timer));
 }
@@ -56,7 +64,7 @@ async function hosted(payload) {
     method: "POST",
     headers: { Authorization: `Bearer ${device.token}`, "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(payload?.op === "photo" ? 75000 : 20000),
   });
   let json = null; try { json = await res.json(); } catch {}
   return { status: res.status, json };
@@ -65,12 +73,23 @@ async function hosted(payload) {
 /* -------------------------------------------------------------- standalone */
 
 export async function telegram(token, method, params = {}) {
-  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+  const res = await fetch(`${TELEGRAM_API}/bot${token}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
     signal: AbortSignal.timeout(20000),
   });
+  let json = null; try { json = await res.json(); } catch {}
+  return { status: res.status, ok: Boolean(json?.ok), result: json?.result ?? null, description: json?.description ?? null };
+}
+
+/** One picture to a chat, as a file upload. Telegram shows the caption under it. */
+export async function telegramPhoto(token, chatId, bytes, mime, name, caption = "") {
+  const form = new FormData();
+  form.set("chat_id", String(chatId));
+  if (caption) form.set("caption", String(caption).slice(0, 1024));
+  form.set("photo", new Blob([bytes], { type: mime }), name || (mime === "image/png" ? "image.png" : "image.jpg"));
+  const res = await fetch(`${TELEGRAM_API}/bot${token}/sendPhoto`, { method: "POST", body: form, signal: AbortSignal.timeout(75000) });
   let json = null; try { json = await res.json(); } catch {}
   return { status: res.status, ok: Boolean(json?.ok), result: json?.result ?? null, description: json?.description ?? null };
 }
@@ -108,6 +127,15 @@ async function standalone(payload) {
     return { status: 200, json: { sent: true, channel: "telegram" } };
   }
 
+  if (payload.op === "photo") {
+    const mime = payload.mime === "image/png" ? "image/png" : "image/jpeg";
+    let bytes = null; try { bytes = Buffer.from(String(payload.image ?? ""), "base64"); } catch {}
+    if (!bytes?.length) return { status: 400, json: { sent: false, reason: "empty image" } };
+    const sent = await telegramPhoto(t.token, t.chatId, bytes, mime, String(payload.name ?? "").replace(/[^\w.-]/g, "_").slice(0, 80), String(payload.caption ?? "").trim());
+    if (!sent.ok) return { status: 200, json: { sent: false, reason: sent.description || `telegram answered ${sent.status}` } };
+    return { status: 200, json: { sent: true, channel: "telegram" } };
+  }
+
   if (payload.op === "poll") {
     const got = await telegram(t.token, "getUpdates", { offset: t.offset || 0, timeout: 0, allowed_updates: ["message", "callback_query"] });
     if (got.status === 401 || got.status === 404) return { status: 401, json: { error: "Telegram refused the bot token" } };
@@ -137,6 +165,8 @@ async function standalone(payload) {
         continue;
       }
       const text = String(u.message?.text ?? "").trim();
+      // A picture arrives with no text. It is not read yet, and saying so beats saying nothing.
+      if (!text && (u.message?.photo || String(u.message?.document?.mime_type ?? "").startsWith("image/"))) { await say(IMAGE_IN); continue; }
       if (!text || text.startsWith("/")) continue;
       if (cfg.workByMessage !== true) { await say("Starting work by message is off on this computer. Set \"workByMessage\": true in the Heartbeat state\\config.json to turn it on."); continue; }
       if ((t.requestsToday || 0) >= cap) { await say(`That is ${cap} requests today, which is the limit set on this computer. It resets at midnight.`); continue; }

@@ -1,5 +1,14 @@
 # Heartbeat changelog
 
+## 0.12.0
+
+- New: pictures with your updates. A session can send up to 3 images with its summary, for example a screenshot of a page that just went live, a chart, or an image waiting for your yes. They arrive in Telegram right after the message.
+- Every session is told to look at each image before it sends it, and never to capture a page that shows a key, a password, billing details or a customer's personal data.
+- A large image is made smaller before it is sent. The original file on your computer is not changed.
+- To turn pictures off, set `"sendImages": false` in `state\config.json`.
+- If you send the bot a photo, it now answers that Heartbeat reads text only for now. Before, it said nothing.
+- Pictures go to Telegram. Text message is coming soon and will not carry them.
+
 ## 0.11.0
 
 - New: Ambitious mode. Write your goals once and Heartbeat suggests 1 to 3 next steps toward them, 1 to 3 times a day at the times you pick. Each suggestion names the goal it serves and has a Start and a Skip button. Setup asks for your goals and whether you want it on.

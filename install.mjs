@@ -18,7 +18,7 @@ const SOURCE = path.dirname(fileURLToPath(import.meta.url));
 const HOME = process.env.HEARTBEAT_HOME || path.join(os.homedir(), "Heartbeat");
 const STARTUP = process.env.HEARTBEAT_STARTUP_DIR || path.join(process.env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
 const VBS = path.join(STARTUP, "Heartbeat Listener.vbs");
-const FILES = ["VERSION", "LICENSE", "listener.mjs", "transport.mjs", "telegram-setup.mjs", "beat.mjs", "ambition.mjs", "send-brief.mjs", "connect.mjs", "install.mjs", "start-session.ps1", "send-to-session.ps1", "routine.md", "CLAUDE.md", "README.md", "CHANGELOG.md"];
+const FILES = ["VERSION", "LICENSE", "listener.mjs", "transport.mjs", "images.mjs", "shrink-image.ps1", "telegram-setup.mjs", "beat.mjs", "ambition.mjs", "send-brief.mjs", "connect.mjs", "install.mjs", "start-session.ps1", "send-to-session.ps1", "routine.md", "CLAUDE.md", "README.md", "CHANGELOG.md"];
 
 const TASK = "Heartbeat Listener Watchdog";
 // The test setup points the Startup folder somewhere else; it must never touch real Windows tasks.

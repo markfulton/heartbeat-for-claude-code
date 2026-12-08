@@ -56,6 +56,7 @@ Then tell them, in these words or close to them:
 
 - Sessions started from your phone run under the permission mode your app is set to. The limits Heartbeat gives each session are instructions, not a lock. Do not leave the app in a mode that skips all permission prompts.
 - If you never want a push or a deploy to be approved by message, say so and I will set `deployByMessage` to false in `state/config.json`.
+- A session can send up to 3 pictures with its summary, such as a screenshot of a finished page. Each session is told to look at a picture before sending it and never to capture a page that shows a key, a password, billing details or a customer's personal data. If you never want pictures sent, say so and I will set `sendImages` to false in `state/config.json`.
 
 ## 7. Goals and Ambitious mode
 
