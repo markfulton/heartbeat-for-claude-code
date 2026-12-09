@@ -244,7 +244,13 @@ async function reportStartFailure(code, file, p, out) {
   p.status = "failed"; p.error = clean(out.split("\n").filter(Boolean).pop() || "start failed", 200); fs.writeFileSync(file, JSON.stringify(p, null, 2));
   log(`${code}: start failed: ${p.error}`);
   await call({ op: "result", code, state: "failed", result: p.error });
-  await call({ op: "send", kind: "result", ref: code, body: "I could not start that on your computer, so nothing ran. Send it again in a minute." });
+  // A start that typed the request but could not press Send leaves it waiting in the app. Say so, so it is
+  // not sent twice (start fix, 2026-12-09).
+  const staged = /STAGED:/.test(out);
+  if (staged) { p.staged = true; fs.writeFileSync(file, JSON.stringify(p, null, 2)); }
+  await call({ op: "send", kind: "result", ref: code, body: staged
+    ? "Your request is typed into a new chat in the Claude app on your computer, but I could not press Send, so it has not started. Press Send when you are back at the computer."
+    : "I could not start that on your computer, so nothing ran. Send it again in a minute." });
 }
 
 async function start(code, note = "") {

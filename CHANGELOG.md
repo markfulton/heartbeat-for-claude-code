@@ -1,5 +1,10 @@
 # Heartbeat changelog
 
+## 0.13.1
+
+- Fixed: a request sent from your phone could be typed into a new chat on your computer and never sent. It happened when the Claude window had been hidden for a while and the app was slow to bring it back. Heartbeat now brings the window forward, waits up to 90 seconds for the new chat to show your request and its Send button, and only then presses Send.
+- If Send still cannot be pressed, the reply now says your request is typed into a new chat and waiting for your Send. Before, it said nothing ran, which could make you send the same request twice.
+
 ## 0.13.0
 
 - New: send Heartbeat a picture. Send a photo or an image file to the bot with your words as the caption, and the session on your computer opens the image before it acts. A photo of a whiteboard, a screenshot of an error or a design you want copied all work.

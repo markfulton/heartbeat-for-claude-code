@@ -8,7 +8,27 @@ if ($DelaySeconds) { Start-Sleep -Seconds $DelaySeconds }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]; $root = $A::RootElement
 $T = [System.Windows.Automation.TreeScope]; $C = [System.Windows.Automation.Condition]::TrueCondition
-function All { $o = @(); foreach ($tw in $root.FindAll($T::Children, $C)) { if ($tw.Current.ClassName -match 'Chrome_WidgetWin' -and $tw.Current.Name -match 'Claude') { $o += $tw.FindAll($T::Descendants, $C) } }; $o }
+# The app's windows, found by its process (the title can be a session name) or, failing that, by title.
+function Wins {
+  $ids = @(Get-Process claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -notmatch 'claude-code' } | ForEach-Object { $_.Id })
+  @($root.FindAll($T::Children, $C) | Where-Object { $_.Current.ClassName -match 'Chrome_WidgetWin' -and (($ids -contains $_.Current.ProcessId) -or $_.Current.Name -match 'Claude') })
+}
+function All { $o = @(); foreach ($tw in (Wins)) { $o += $tw.FindAll($T::Descendants, $C) }; $o }
+# Start fix (0.13.1): a request could be typed into a new chat and never sent when the app was slow to bring
+# back a window that had been hidden for a while; the Send button was not found in time. The window is restored
+# and brought forward before and after the link, and readiness waits up to 90 s for the new chat to hold this
+# request and show its Send button.
+Add-Type -Namespace HB -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);' -ErrorAction SilentlyContinue
+function ShowApp {
+  foreach ($w in (Wins)) {
+    $h = [IntPtr]$w.Current.NativeWindowHandle
+    if ($h -ne [IntPtr]::Zero) { if ([HB.Win]::IsIconic($h)) { [void][HB.Win]::ShowWindow($h, 9) } else { [void][HB.Win]::ShowWindow($h, 5) }; [void][HB.Win]::SetForegroundWindow($h) }
+    try { $w.SetFocus() } catch {}
+  }
+}
+$sendCond = New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Send')), (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+function SendBtn { foreach ($w in (Wins)) { $b = $w.FindFirst($T::Descendants, $sendCond); if ($b) { return $b } }; $null }
+function PromptText { $e = @(All | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' -and $_.Current.Name -eq 'Prompt' })[0]; $v = ''; if ($e) { try { $v = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { try { $v = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(300) } catch {} } }; $v }
 function Btn($prefix) { @(All | Where-Object { $_.Current.Name -like "$prefix*" -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' })[0] }
 function Expand($el) { $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep -Milliseconds 900 }
 function Collapse($el) { try { $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() } catch {}; Start-Sleep -Milliseconds 500 }
@@ -20,11 +40,21 @@ $waited = 0
 while (Get-Process LogonUI -ErrorAction SilentlyContinue) { if ($waited -eq 0) { Say "screen locked; start queued" }; Start-Sleep -Seconds 2; $waited += 2; if ($waited -ge 3600) { Say "STOP: still locked after 60 minutes"; return } }
 if ($waited) { Say "unlocked after $waited s; waiting 3 s for the desktop"; Start-Sleep -Seconds 3 }
 $full = "$Label. $Prompt"; $t0 = Get-Date
+$wasMin = @(Wins | Where-Object { $_.Current.NativeWindowHandle -and [HB.Win]::IsIconic([IntPtr]$_.Current.NativeWindowHandle) }).Count
+ShowApp
 Start-Process ("claude://code/new?q=" + [uri]::EscapeDataString($full))
-$ready = $false
-for ($i = 0; $i -lt 20 -and -not $ready; $i++) { Start-Sleep -Milliseconds 700; if (Btn 'Send') { $ready = $true } }
-Say "composer ready=$ready elements=$(@(All).Count) trustBox=$(Trust)"
-if (-not $ready -or (Trust)) { Say "STOP: composer not usable"; return }
+$ready = $false; $nextShow = 3
+while (-not $ready -and ((Get-Date) - $t0).TotalSeconds -lt 90) {
+  Start-Sleep -Milliseconds 600
+  # Send alone is not enough: an idle session already on screen has one. The new chat must hold this request.
+  if ((SendBtn) -and (PromptText).StartsWith($Label)) { $ready = $true; break }
+  if (((Get-Date) - $t0).TotalSeconds -ge $nextShow) { ShowApp; $nextShow += 10 }
+}
+Say "composer ready=$ready after $([int]((Get-Date)-$t0).TotalSeconds) s (window was minimized: $([bool]$wasMin)) elements=$(@(All).Count) trustBox=$(Trust)"
+if (-not $ready -or (Trust)) {
+  if ((PromptText).StartsWith($Label)) { Say "STAGED: the request is typed into a new chat in the app, but Send could not be pressed" }
+  Say "STOP: composer not usable"; return
+}
 
 # The composer remembers the last environment used (a cloud one, or another local one such as a drive).
 # Work started from a message always runs on this computer, and the folder menu only exists there.
@@ -70,7 +100,7 @@ if (-not $eOk) { Say "NOT sent: environment is $($eb.Current.Name), not this com
 if ($txt.StartsWith($Label) -and $send.Count -eq 1 -and $mOk -and $fOk -and -not (Trust)) {
   $send[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   Say "SEND pressed after $([int]((Get-Date)-$t0).TotalSeconds) s"
-} else { Say "NOT sent: promptOk=$($txt.StartsWith($Label)) send=$($send.Count) modelOk=$mOk folderOk=$fOk trustBox=$(Trust)"; return }
+} else { if ($txt.StartsWith($Label)) { Say "STAGED: the request is typed into a new chat in the app, but Send was not pressed" }; Say "NOT sent: promptOk=$($txt.StartsWith($Label)) send=$($send.Count) modelOk=$mOk folderOk=$fOk trustBox=$(Trust)"; return }
 if ($WaitFile) {
   for ($j = 0; $j -lt ($WaitSeconds / 2); $j++) { Start-Sleep -Seconds 2; if (Test-Path $WaitFile) { break } }
   Say "result file present: $(Test-Path $WaitFile) after $([int]((Get-Date)-$t0).TotalSeconds) s"
