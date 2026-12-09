@@ -93,3 +93,26 @@ export async function prepare(file) {
     return { ok: true, bytes: small, mime: "image/jpeg", name: name.replace(/\.[^.]+$/, "") + ".jpg", shrunk: true };
   } finally { try { fs.unlinkSync(out); } catch {} }
 }
+
+/*
+  A picture you sent from your phone (0.13.0). The type is read from the first bytes, never from a
+  file name, and anything that is not a PNG, JPEG, WEBP or GIF is refused and not written to disk.
+  It is saved as image.<type> in the folder given and the full path comes back.
+*/
+export function inboundType(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf.readUInt32BE(0) === 0x89504e47 && buf.readUInt32BE(4) === 0x0d0a1a0a) return "png";
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
+  if (buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return "webp";
+  if (/^GIF8[79]a$/.test(buf.toString("latin1", 0, 6))) return "gif";
+  return null;
+}
+
+export function saveInbound(buf, dir) {
+  const type = inboundType(buf);
+  if (!type) return { ok: false, reason: "not a PNG, JPEG, WEBP or GIF image" };
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `image.${type}`);
+  fs.writeFileSync(file, buf);
+  return { ok: true, file, bytes: buf.length };
+}

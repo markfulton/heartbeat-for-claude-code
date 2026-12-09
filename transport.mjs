@@ -16,6 +16,9 @@
 //   { op: "photo", ref, image, mime, caption? }   one picture (base64, PNG or JPEG, under 3 MB) sent
 //                                                 after the message it belongs to. Telegram only.
 //
+// A request in a poll answer may carry image: true, which means you sent a picture with it.
+// fetchImage(request) brings that picture to this computer, whichever way it is connected.
+//
 // Standalone mode keeps everything on this computer: the bot token and your chat id live in
 // state/telegram.json, which is never printed. It handles button taps and plain requests. It does
 // not read a sentence to work out whether it is a follow up to running work: every plain message
@@ -35,7 +38,11 @@ const CALL_HARD_MS = 30000;
 const PHOTO_HARD_MS = 90000;
 // Where Telegram is. The override is for the package's own tests and is honoured only for this computer itself.
 const TELEGRAM_API = /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.HEARTBEAT_TELEGRAM_API || "") ? process.env.HEARTBEAT_TELEGRAM_API : "https://api.telegram.org";
-const IMAGE_IN = "Heartbeat reads text only for now, so that image did not come through. Send it to me in words.";
+// What a picture sent with no caption is filed as. The listener tells the session what to do with it.
+const IMAGE_ONLY = "I sent an image with no words.";
+const ONE_PER_MESSAGE = "I read one image per message for now. Send each image on its own, with your words as its caption.";
+// Telegram hands a bot files up to 20 MB.
+const INBOUND_MAX = 20 * 1024 * 1024;
 const DEFAULT_REQUESTS_PER_DAY = 20;
 
 const readJson = (file, fallback = null) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; } };
@@ -53,6 +60,55 @@ export function call(payload) {
   const hard = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer after ${limit / 1000}s`)), limit); });
   const run = mode() === "standalone" ? standalone(payload) : hosted(payload);
   return Promise.race([run, hard]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The picture you sent with a request. Returns { ok: true, bytes } or { ok: false, reason }.
+ * Hosted: the club service fetches it from Telegram and passes it through, by the request's code.
+ * Standalone: this computer asks your own bot for it.
+ */
+export async function fetchImage(q) {
+  try {
+    if (mode() === "standalone") {
+      const t = readJson(TELEGRAM);
+      if (!t?.token || !q?.imageFileId) return { ok: false, reason: "no image with that request" };
+      const meta = await telegram(t.token, "getFile", { file_id: String(q.imageFileId) });
+      const filePath = String(meta.result?.file_path ?? "");
+      if (!meta.ok || !/^[\w./-]{1,200}$/.test(filePath) || filePath.includes("..")) return { ok: false, reason: meta.description || "Telegram gave no file" };
+      const res = await fetch(`${TELEGRAM_API}/file/bot${t.token}/${filePath}`, { signal: AbortSignal.timeout(60000) });
+      if (!res.ok) return { ok: false, reason: `Telegram answered ${res.status}` };
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length > INBOUND_MAX) return { ok: false, reason: "image larger than 20 MB" };
+      return { ok: true, bytes };
+    }
+    const device = readJson(DEVICE);
+    if (!device?.token || !device?.base) return { ok: false, reason: "this computer is not connected" };
+    const res = await fetch(`${device.base}/api/text/device`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${device.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "file", code: String(q?.code ?? "") }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!res.ok || !String(res.headers.get("content-type") ?? "").startsWith("image/")) {
+      let json = null; try { json = await res.json(); } catch {}
+      return { ok: false, reason: json?.error || `answered ${res.status}` };
+    }
+    return { ok: true, bytes: Buffer.from(await res.arrayBuffer()) };
+  } catch (e) {
+    // Never echo the address: in standalone mode it holds the bot token.
+    return { ok: false, reason: e?.name === "TimeoutError" ? "timed out" : "network error" };
+  }
+}
+
+/** The picture in a Telegram message, if it has one: a photo (the largest size) or an image sent as a file. */
+function pictureOf(message) {
+  if (Array.isArray(message?.photo) && message.photo.length) {
+    const largest = message.photo[message.photo.length - 1];
+    return largest?.file_id ? { fileId: String(largest.file_id), size: Number(largest.file_size ?? 0) } : null;
+  }
+  const file = message?.document;
+  if (file?.file_id && String(file.mime_type ?? "").startsWith("image/")) return { fileId: String(file.file_id), size: Number(file.file_size ?? 0) };
+  return null;
 }
 
 /* ------------------------------------------------------------------ hosted */
@@ -165,8 +221,22 @@ async function standalone(payload) {
         continue;
       }
       const text = String(u.message?.text ?? "").trim();
-      // A picture arrives with no text. It is not read yet, and saying so beats saying nothing.
-      if (!text && (u.message?.photo || String(u.message?.document?.mime_type ?? "").startsWith("image/"))) { await say(IMAGE_IN); continue; }
+      // A picture: its caption is your words. One picture per message; an album is several messages
+      // and only one carries the caption, so that one is taken and you are told once about the rest.
+      const picture = !text ? pictureOf(u.message) : null;
+      if (picture) {
+        const words = String(u.message.caption ?? "").trim();
+        const album = u.message.media_group_id ? String(u.message.media_group_id) : null;
+        if (album && !words) { if (t.lastAlbum !== album) { t.lastAlbum = album; await say(ONE_PER_MESSAGE); } continue; }
+        if (cfg.workByMessage !== true) { await say("Starting work by message is off on this computer. Set \"workByMessage\": true in the Heartbeat state\\config.json to turn it on."); continue; }
+        if (cfg.readImages === false) { await say("Reading images is off on this computer. Send it to me in words, or set \"readImages\": true in the Heartbeat state\\config.json."); continue; }
+        if (picture.size > INBOUND_MAX) { await say("That image is too large to bring in. Send it as a photo, not as a file, and it will fit."); continue; }
+        if ((t.requestsToday || 0) >= cap) { await say(`That is ${cap} requests today, which is the limit set on this computer. It resets at midnight.`); continue; }
+        t.requestsToday = (t.requestsToday || 0) + 1;
+        requests.push({ code: nextRequestCode(t), text: words || IMAGE_ONLY, title: words ? null : "Image from my phone", followOf: null, image: true, imageFileId: picture.fileId });
+        await say("On it. Starting that on your computer.");
+        continue;
+      }
       if (!text || text.startsWith("/")) continue;
       if (cfg.workByMessage !== true) { await say("Starting work by message is off on this computer. Set \"workByMessage\": true in the Heartbeat state\\config.json to turn it on."); continue; }
       if ((t.requestsToday || 0) >= cap) { await say(`That is ${cap} requests today, which is the limit set on this computer. It resets at midnight.`); continue; }

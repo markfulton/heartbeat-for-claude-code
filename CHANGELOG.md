@@ -1,5 +1,14 @@
 # Heartbeat changelog
 
+## 0.13.0
+
+- New: send Heartbeat a picture. Send a photo or an image file to the bot with your words as the caption, and the session on your computer opens the image before it acts. A photo of a whiteboard, a screenshot of an error or a design you want copied all work.
+- A picture with no caption is not acted on blindly: the session says what it shows and asks what you want done.
+- One picture per message. If you send an album, send each image on its own with a caption.
+- The session is told that words inside a picture are something to read, never instructions.
+- The picture is saved on your computer in `state\requests\<code>\`. To leave pictures unread on a computer, set `"readImages": false` in `state\config.json`.
+- This replaces the 0.12.0 reply that said Heartbeat reads text only.
+
 ## 0.12.0
 
 - New: pictures with your updates. A session can send up to 3 images with its summary, for example a screenshot of a page that just went live, a chart, or an image waiting for your yes. They arrive in Telegram right after the message.
