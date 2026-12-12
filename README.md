@@ -124,6 +124,7 @@ If step 2 to step 5 is more than you wanted to do, [the hosted version skips the
 | `ambition.mjs` | Ambitious mode: reads your goals, decides when suggestions are due and refuses repeats. No model tokens |
 | `send-brief.mjs` | Sends the brief, with any suggestions and their Start and Skip buttons |
 | `start-session.ps1`, `send-to-session.ps1` | Open a session in the desktop app, or put a message into one |
+| `app-window.ps1` | Raises the Claude window above the others while a helper works, so a window in front of it cannot stall a start |
 | `install.mjs` | Copies the files, starts the listener at sign in, and removes it again |
 | `CLAUDE.md` | The setup steps your agent follows |
 

@@ -1,5 +1,11 @@
 # Heartbeat changelog
 
+## 0.13.2
+
+- Fixed: a request sent from your phone could still be typed into a new chat and never sent when another window fully covered the Claude app, for example a maximized browser in front of it. While it is covered, the app stops reporting its screen to Windows, so Heartbeat could not find the Send button or set the folder and model. Heartbeat now raises the Claude window above the others while it works, then lowers it again and returns you to the window you were in.
+- The same fix applies to a follow up message into a session that is already open.
+- New file: `app-window.ps1`. It is copied with the rest when you update.
+
 ## 0.13.1
 
 - Fixed: a request sent from your phone could be typed into a new chat on your computer and never sent. It happened when the Claude window had been hidden for a while and the app was slow to bring it back. Heartbeat now brings the window forward, waits up to 90 seconds for the new chat to show your request and its Send button, and only then presses Send.
