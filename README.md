@@ -133,7 +133,10 @@ If step 2 to step 5 is more than you wanted to do, [the hosted version skips the
 Setup asks for your goals and whether you want Ambitious mode on. It is off unless you say yes.
 
 - Your goals live in a file on your computer, `Heartbeat\state\goals.md`. Change them any time.
-- You pick 1 to 3 times a day. At each one Heartbeat suggests 1 to 3 next steps, and every suggestion names the goal it serves.
+- You pick 1 to 3 times a day (three by default: 09:00, 13:00 and 17:00). At each one Heartbeat suggests 1 to 3 next steps, and every suggestion names the goal it serves and says in one sentence what it could bring.
+- The first suggestion each time is a larger piece of work, built and staged for your review. Routine chores are not suggested.
+- With three times a day, each time carries up to 2 suggestions. Only 6 can wait for your answer at once.
+- You can point it at one file that lists what you have live and what is waiting on you. It then chooses from the whole picture, not only from recent sessions.
 - Nothing is suggested twice. A suggestion you skip is not offered again for 14 days.
 - A suggestion never starts by itself. Press Start and the work begins on your computer, under the same limits as every other session.
 - To turn it on or off later, open the Heartbeat folder in the Claude desktop app and send: **Turn on Ambitious mode.** or **Turn off Ambitious mode.** It cannot be turned on or off by message.

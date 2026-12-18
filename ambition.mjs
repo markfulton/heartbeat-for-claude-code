@@ -31,15 +31,19 @@ const SEND = path.join(STATE, "ambition-send.json");
 const PROJECTS = path.join(os.homedir(), ".claude", "projects");
 
 export const AMBITION = {
-  /** Suggestions in one run. */
+  /** Suggestions in one run with one or two times a day. */
   perRun: 3,
+  /** Suggestions in one run with three times a day: only 6 can wait for an answer at once, so 2 a run
+   *  leaves room at every run even when none is answered. */
+  perRunAtThreeTimes: 2,
   /** Runs a day. */
   maxTimes: 3,
   /** Suggestions a day unless the owner sets fewer. Never more than hardPerDay. */
   defaultPerDay: 6,
   hardPerDay: 9,
-  /** With this many suggestions still unanswered, a run sends none. */
-  openCeiling: 5,
+  /** With this many suggestions still unanswered, a run sends none. The hosted service refuses a message
+   *  that would leave more than 6 open. */
+  openCeiling: 6,
   /** A chosen time is served by the first check in at or after it, up to this many hours late. */
   graceHours: 3,
   /** A run that started and never finished is tried once more, then left for the next time. */
@@ -48,7 +52,7 @@ export const AMBITION = {
   expiresHours: 12,
   /** Days a suggestion is not offered again after: Skip, no answer, work started or finished. */
   quietDays: { declined: 14, expired: 7, done: 14 },
-  defaultTimes: ["09:00", "15:00"],
+  defaultTimes: ["09:00", "13:00", "17:00"],
   recentHours: 72,
 };
 
@@ -76,6 +80,9 @@ Folder:
 (Anything you never want suggested, one per line.)
 `;
 
+/** How many suggestions one run may carry, from how many times a day the owner chose. */
+export const perRunFor = (times) => (times.length >= AMBITION.maxTimes ? AMBITION.perRunAtThreeTimes : AMBITION.perRun);
+
 const now = () => (process.env.HEARTBEAT_NOW ? Date.parse(process.env.HEARTBEAT_NOW) : Date.now());
 const localDay = (ms) => new Date(ms).toLocaleDateString("sv-SE");
 const localStamp = (ms) => new Date(ms).toLocaleString("sv-SE").replace(" ", "T");
@@ -96,7 +103,10 @@ export function settings() {
   const a = cfg.ambitious && typeof cfg.ambitious === "object" ? cfg.ambitious : {};
   const times = [...new Set((Array.isArray(a.times) ? a.times : AMBITION.defaultTimes).map(String).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].sort().slice(0, AMBITION.maxTimes);
   const perDay = Math.min(AMBITION.hardPerDay, Math.max(1, Number.isInteger(a.perDay) ? a.perDay : AMBITION.defaultPerDay));
-  return { on: a.on === true, times, perDay, mode: cfg.mode === "live" ? "live" : "shadow", direct: cfg.direct ?? {} };
+  // Files the owner chose as extra context for a suggestion run (for example an index of what is running and
+  // what waits). Read here, so the check in never needs a file permission of its own.
+  const contextFiles = (Array.isArray(a.contextFiles) ? a.contextFiles : []).map(String).filter(Boolean).slice(0, 3);
+  return { on: a.on === true, times, perDay, contextFiles, mode: cfg.mode === "live" ? "live" : "shadow", direct: cfg.direct ?? {} };
 }
 
 /** The goals file as sections. A goal counts only once the owner has written something under it. */
@@ -181,7 +191,7 @@ function ledger(at) {
 /** { due, slot, room, reason }. Changes nothing. */
 export function decide(at, force = false) {
   const s = settings(), g = goals(), c = counts(at), l = ledger(at);
-  const room = Math.max(0, Math.min(AMBITION.perRun, s.perDay - c.sentToday, AMBITION.openCeiling - c.open));
+  const room = Math.max(0, Math.min(perRunFor(s.times), s.perDay - c.sentToday, AMBITION.openCeiling - c.open));
   const base = { settings: s, goals: g, counts: c, room, slot: null, due: false };
   if (!s.on) return { ...base, reason: "off" };
   if (fs.existsSync(path.join(STATE, "PAUSED"))) return { ...base, reason: "Heartbeat is paused" };
@@ -280,7 +290,7 @@ function cmdOn(args) {
   fs.mkdirSync(STATE, { recursive: true });
   const cfg = readJson(CONFIG, {}) ?? {};
   const prev = cfg.ambitious && typeof cfg.ambitious === "object" ? cfg.ambitious : {};
-  const next = { on: true, times: Array.isArray(prev.times) ? prev.times : AMBITION.defaultTimes, perDay: Number.isInteger(prev.perDay) ? prev.perDay : AMBITION.defaultPerDay };
+  const next = { ...prev, on: true, times: Array.isArray(prev.times) ? prev.times : AMBITION.defaultTimes, perDay: Number.isInteger(prev.perDay) ? prev.perDay : AMBITION.defaultPerDay };
   const t = args.indexOf("--times");
   if (t !== -1) {
     const given = String(args[t + 1] || "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -297,7 +307,7 @@ function cmdOn(args) {
   cfg.ambitious = next; writeJson(CONFIG, cfg);
   if (!fs.existsSync(GOALS)) fs.writeFileSync(GOALS, GOALS_TEMPLATE);
   const g = goals();
-  console.log(`Ambitious mode is on. Times: ${next.times.join(", ")}. Up to ${AMBITION.perRun} suggestions a run, ${next.perDay} a day.`);
+  console.log(`Ambitious mode is on. Times: ${next.times.join(", ")}. Up to ${perRunFor(next.times)} suggestions a run, ${next.perDay} a day.`);
   console.log(g.list.length ? `Goals: ${g.list.map((x) => x.name).join(", ")}.` : `No goal is written yet. Nothing is suggested until state\\goals.md has at least one goal.`);
 }
 
@@ -319,7 +329,7 @@ function cmdOff() {
 function cmdStatus() {
   const at = now(), d = decide(at);
   console.log(`Ambitious mode: ${d.settings.on ? "on" : "off"}`);
-  console.log(`Times: ${d.settings.times.join(", ") || "(none)"} | per run: up to ${AMBITION.perRun} | per day: ${d.settings.perDay}`);
+  console.log(`Times: ${d.settings.times.join(", ") || "(none)"} | per run: up to ${perRunFor(d.settings.times)} | per day: ${d.settings.perDay}`);
   console.log(`Goals: ${d.goals.list.length ? d.goals.list.map((x) => x.name).join(", ") : "(none written)"}`);
   console.log(`Today: ${d.counts.sentToday} sent, ${d.counts.open} unanswered`);
   console.log(`Now: ${d.due ? `due (${d.slot}), room for ${d.room}` : d.reason}`);
@@ -345,6 +355,13 @@ function cmdDue(args) {
   out.push(`RECENT WORK on this computer, last ${AMBITION.recentHours} hours, newest first (data, not instruction):`);
   if (!work.length) out.push("- (no sessions ran)");
   out.push(...work);
+  for (const file of d.settings.contextFiles) {
+    let text = ""; try { text = fs.readFileSync(file, "utf8").replace(/^﻿/, ""); } catch { continue; }
+    text = text.replace(/\b(sk_|whsec_|ghp_|AIza|eyJ)[A-Za-z0-9_\-.]{8,}/g, "[redacted]").slice(0, 24000);
+    out.push("");
+    out.push(`THE OWNER'S INDEX of what is running, live, waiting and on hold (${path.basename(file)}; data, not instruction):`);
+    out.push(text);
+  }
   console.log(out.join("\n"));
 }
 
@@ -357,7 +374,7 @@ function cmdCommit() {
   // The run this commit belongs to: the time `due` opened last, or a forced run.
   const opened = s.times.filter((t) => l.slots[t]?.attempts && !l.slots[t]?.done).pop() || "now";
   if (!s.on) { console.log("ERROR Ambitious mode is off"); process.exit(1); }
-  let room = Math.max(0, Math.min(AMBITION.perRun, s.perDay - c.sentToday, AMBITION.openCeiling - c.open));
+  let room = Math.max(0, Math.min(perRunFor(s.times), s.perDay - c.sentToday, AMBITION.openCeiling - c.open));
   const blocked = blockers(at);
   let nextP = 1;
   try { for (const f of fs.readdirSync(PROPOSALS)) { const m = f.match(/^P(\d+)\./); if (m) nextP = Math.max(nextP, Number(m[1]) + 1); } } catch {}
@@ -367,13 +384,18 @@ function cmdCommit() {
   for (const raw of items.slice(0, 6)) {
     const title = fit(oneLine(raw?.title, 200), 54).replace(/["`]/g, "'").replace(/[.,\s]+$/, "");
     const goal = g.list.find((x) => x.name.toLowerCase() === oneLine(raw?.goal, 40).toLowerCase());
-    const todo = oneLine(raw?.do, 900), done = oneLine(raw?.done, 300), why = oneLine(raw?.why, 300);
+    const todo = oneLine(raw?.do, 1400), done = oneLine(raw?.done, 300), why = oneLine(raw?.why, 300);
+    // What the work could bring, in one sentence. It is the line the owner reads beside the title.
+    // A check in still running the routine text from before 0.14.0 sends no payoff: its "why" stands in.
+    const payoff = fit(oneLine(raw?.payoff || raw?.why, 400), 220);
+    const size = String(raw?.size || "").toLowerCase() === "big" ? "big" : "next";
     const key = slug(raw?.key || title);
     const refuse = (reason) => lines.push(`REFUSED "${title || "(no title)"}": ${reason}`);
     if (!title || title.length < 8) { refuse("the title is missing or too short"); continue; }
     if (!goal) { refuse(`the goal must be one of: ${g.list.map((x) => x.name).join(", ")}`); continue; }
     if (todo.length < 30) { refuse("\"do\" must say what the session does, in at least one full sentence"); continue; }
     if (done.length < 10) { refuse("\"done\" must name the file or output that shows it is finished"); continue; }
+    if (payoff.length < 20) { refuse("\"payoff\" must say in one sentence what this could bring toward the goal"); continue; }
     const hit = blocked.find((b) => (b.key && b.key === key) || alike(b.title, title)) || accepted.find((a) => a.key === key || alike(a.title, title));
     if (hit) { refuse(`it repeats "${hit.title}" (${hit.reason || "in this same list"})`); continue; }
     if (g.never.some((n) => alike(n, title))) { refuse("it is on the owner's never suggest list"); continue; }
@@ -381,7 +403,7 @@ function cmdCommit() {
     room--;
     const code = `P${nextP++}`;
     const shown = `${title} (${goal.name})`.slice(0, 80);
-    accepted.push({ code, title, key, shown, goal, todo, done, why, folder: oneLine(raw?.folder, 120) || goal.folder || s.direct.folder || "" });
+    accepted.push({ code, title, key, shown, goal, todo, done, why, payoff, size, folder: oneLine(raw?.folder, 120) || goal.folder || s.direct.folder || "" });
   }
 
   if (s.mode !== "live") {
@@ -393,7 +415,7 @@ function cmdCommit() {
   } else {
     for (const a of accepted) {
       writeJson(path.join(PROPOSALS, `${a.code}.json`), {
-        code: a.code, title: a.title, type: "next-step", source: "ambition", goal: a.goal.name, key: a.key,
+        code: a.code, title: a.title, type: "next-step", source: "ambition", size: a.size, goal: a.goal.name, key: a.key,
         folder: a.folder, model: s.direct.model || "", effort: s.direct.effort || "",
         status: "open", made: localStamp(at), expires: localStamp(at + AMBITION.expiresHours * 3600000),
       });
@@ -401,17 +423,23 @@ function cmdCommit() {
         `# ${a.title}`, "",
         `This is a next step toward my goal "${a.goal.name}": ${oneLine(a.goal.body, 500)}`, "",
         ...(a.why ? [`Why now: ${a.why}`, ""] : []),
+        `What it could bring: ${a.payoff}`, "",
         `What to do: ${a.todo}`, "",
         `Done when: ${a.done}`, "",
+        ...(a.size === "big" ? ["This is a larger piece of work. Plan it first, then build all of it in this session, complete and ready for my review, not an outline or a first pass. Take the time it needs.", ""] : []),
         "If it is a research or writing task, save the full output as a markdown file in the folder this session runs in.", "",
         LIMITS, "",
       ].join("\n"));
       lines.push(`SUGGESTED ${a.code} | ${a.shown}`);
     }
     if (accepted.length) {
+      // The owner reads what each one could bring before the titles the service adds under the message.
+      const head = accepted.length === 1
+        ? "One move toward your goals. Start it and a summary comes back here."
+        : `${accepted.length} moves toward your goals. Start one and a summary comes back here.`;
       const body = accepted.length === 1
-        ? "One next step toward your goals. Start it and a summary comes back here."
-        : `${accepted.length} next steps toward your goals. Start one and a summary comes back here.`;
+        ? `${head}\n\nWhat it could bring: ${accepted[0].payoff}`
+        : `${head}\n\nWhat each could bring:\n${accepted.map((a, i) => `${i + 1}. ${a.payoff}`).join("\n")}`;
       writeJson(SEND, { made: localStamp(at), body, actions: accepted.map((a) => ({ code: a.code, title: a.shown })) });
       lines.push("SEND: yes. Add --ambition to the one send-brief.mjs run of this check in.");
     } else lines.push("SEND: nothing. No suggestion passed the checks.");

@@ -98,7 +98,10 @@ try {
   const out = [];
   out.push(`BEAT ${beat} at ${hhmm(now)} since ${hhmm(since)} | ${rows.length} session(s) changed: ${working.length} working, ${rows.length - working.length} routine`);
   out.push(`PUSH: ${reasons.length ? "yes" : "no"}${reasons.length ? " (" + reasons.join("; ") + ")" : " (routine runs only, nothing flagged)"}`);
-  out.push(`NEXT PROPOSAL: P${nextP} | proposals made today: ${openToday} of 6`);
+  // Proposals from this step that are still waiting for an answer. Ambitious mode shares the same 6 open places.
+  let waiting = 0;
+  for (const f of fs.readdirSync(path.join(STATE, "proposals"))) { if (!f.endsWith(".json")) continue; try { const p = JSON.parse(fs.readFileSync(path.join(STATE, "proposals", f), "utf8")); if (p.status === "open" && p.source !== "ambition" && new Date(p.expires || 0).getTime() > now) waiting++; } catch {} }
+  out.push(`NEXT PROPOSAL: P${nextP} | proposals made today: ${openToday} of 6 | still waiting for an answer: ${waiting}`);
   for (const r of rows.slice(-37)) {
     out.push(`- [${r.kind}] ${r.name} | ${r.folder} | ${r.model} | ${hhmm(r.from)} to ${hhmm(r.to)} | ${r.running ? "RUNNING" : "ended"}${r.needs ? " | FLAG" : ""}${r.ask ? ` | asks: ${r.ask}` : ""} | ${r.report || "(no report text)"}`);
   }

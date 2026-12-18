@@ -1,5 +1,16 @@
 # Heartbeat changelog
 
+## 0.14.0
+
+Ambitious mode suggests larger work, more often.
+
+- The first suggestion of every run is now a big move: a complete piece of work that could by itself move your goal, built and staged for your review. Single drafts, queue refills and other routine chores are no longer suggested.
+- Every suggestion says in one sentence what it could bring, and the message shows that sentence above the titles.
+- Three times a day is the default: 09:00, 13:00 and 17:00. With three times a day each run carries up to 2 suggestions; with one or two times, up to 3. Your own times are kept when you update.
+- Fixed: proposals to look into a failed or stopped session used the same 6 places that suggestions wait in, so an afternoon run could send nothing. With Ambitious mode on, the check in now makes at most 1 such proposal a run and none while one is still waiting.
+- New, optional: name one file that lists what you have live and what is waiting on you (`contextFiles` inside `ambitious` in `state\config.json`). Ambitious mode reads it on each suggestion run. It stays on your computer.
+- After updating, replace the text of the `heartbeat-check-in` scheduled task with the new `routine.md`. Until you do, suggestions keep the old size.
+
 ## 0.13.2
 
 - Fixed: a request sent from your phone could still be typed into a new chat and never sent when another window fully covered the Claude app, for example a maximized browser in front of it. While it is covered, the app stops reporting its screen to Windows, so Heartbeat could not find the Send button or set the folder and model. Heartbeat now raises the Claude window above the others while it works, then lowers it again and returns you to the window you were in.
