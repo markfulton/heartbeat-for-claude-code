@@ -2,7 +2,7 @@
 # optionally picks a recent folder and a model and effort in the composer's own menus through Windows
 # accessibility, verifies what the composer shows, then presses Send. Never touches a trust box.
 param([string]$Label, [string]$Prompt, [string]$FolderName = '', [string]$Model = '', [string]$Effort = '',
-      [string]$WaitFile = '', [int]$WaitSeconds = 60, [int]$DelaySeconds = 0, [string]$Log = '')
+      [string]$WaitFile = '', [int]$WaitSeconds = 60, [int]$DelaySeconds = 0, [string]$Log = '', [switch]$NoSend)
 function Say($m) { $line = "$(Get-Date -Format 'HH:mm:ss') [locked=$([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))] $m"; $line; if ($Log) { Add-Content -Path $Log -Value $line } }
 if ($DelaySeconds) { Start-Sleep -Seconds $DelaySeconds }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -25,6 +25,20 @@ function Btn($prefix) { @(All | Where-Object { $_.Current.Name -like "$prefix*" 
 function Expand($el) { $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep -Milliseconds 900 }
 function Collapse($el) { try { $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() } catch {}; Start-Sleep -Milliseconds 500 }
 function Pick($el) { try { $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() } catch { $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() }; Start-Sleep -Milliseconds 900 }
+# One menu fix (0.14.1). The app's new chat screen now has ONE menu for where the work runs. Its button
+# reads "Folder: <name>" or "Environment: <name>" (the same menu under either word), and the separate
+# "Environment: This computer" and "Folder: <name>" pair is gone. In it each folder on this computer is a
+# check box: "<name>" when chosen, "<name> , add to this session, ..." when not. Recent folders are at the top
+# and the rest are under "Folders". Ticking one replaces the chosen folder and closes the menu. The helper
+# looked for a radio button with the folder's name, or for a Folder button that was not there, and stopped
+# before the model and Send. Both the one menu screen and the older two menu screen are handled.
+function Kind($el) { $el.Current.ControlType.ProgrammaticName }
+function PlaceBtn { $b = Btn 'Folder: '; if (-not $b) { $b = Btn 'Environment: ' }; $b }
+function FolderBoxes { @(All | Where-Object { (Kind $_) -eq 'ControlType.CheckBox' }) }
+function IsOn($el) { try { "$($el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState)" -eq 'On' } catch { $false } }
+# The folder's own box: the unticked one carries the "add to this session" words, the ticked one only the name.
+function FolderBox($name) { @(FolderBoxes | Where-Object { $_.Current.Name -like "$name , *" -or ($_.Current.Name -eq $name -and (IsOn $_)) })[0] }
+function MenuEntry($name) { @(All | Where-Object { (Kind $_) -eq 'ControlType.MenuItem' -and $_.Current.Name -eq $name })[0] }
 function Trust { @(All | Where-Object { $_.Current.Name -eq 'Trust workspace' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' }).Count }
 
 # Queue until unlock: never fire the link while the screen is locked.
@@ -56,25 +70,66 @@ try {
 
   # The composer remembers the last environment used (a cloud one, or another local one such as a drive).
   # Work started from a message always runs on this computer, and the folder menu only exists there.
-  $envBtn = Btn 'Environment: '
-  if ($envBtn -and $envBtn.Current.Name -ne 'Environment: This computer') {
-    Say "environment was: $($envBtn.Current.Name)"
-    Expand $envBtn
-    $here = @(All | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.RadioButton' -and $_.Current.Name -like 'This computer*' })[0]
-    if ($here) { Pick $here } else { Say "This computer not offered" }
-    $envBtn = Btn 'Environment: '; if ($envBtn) { Collapse $envBtn }
-    Say "environment now: $((Btn 'Environment: ').Current.Name) trustBox=$(Trust)"
+  $envBtn = Btn 'Environment: '; $folderBtn = Btn 'Folder: '
+  $oneMenu = $false   # true on the one menu screen
+  $boxOk = $false     # one menu screen: the wanted folder is ticked and no other folder is
+  if ($envBtn -and $folderBtn) {
+    # Two menus. The folder menu only lists folders when the environment is this computer.
+    if ($envBtn.Current.Name -ne 'Environment: This computer') {
+      Say "environment was: $($envBtn.Current.Name)"
+      Expand $envBtn
+      $here = @(All | Where-Object { (Kind $_) -eq 'ControlType.RadioButton' -and $_.Current.Name -like 'This computer*' })[0]
+      if ($here) { Pick $here } else { Say "This computer not offered" }
+      $envBtn = Btn 'Environment: '; if ($envBtn) { Collapse $envBtn }
+      Say "environment now: $((Btn 'Environment: ').Current.Name) trustBox=$(Trust)"
+    }
+  } elseif ($envBtn -or $folderBtn) {
+    # One button. Open it to see which screen this is.
+    $was = (PlaceBtn).Current.Name
+    Expand (PlaceBtn)
+    $here = @(All | Where-Object { (Kind $_) -eq 'ControlType.RadioButton' -and $_.Current.Name -like 'This computer*' })[0]
+    if ($here) {
+      # Two menu screen that was left on a cloud environment: the Folder menu appears once this computer is chosen.
+      Say "environment was: $was"; Pick $here
+      $envBtn = Btn 'Environment: '; if ($envBtn) { Collapse $envBtn }
+      Say "environment now: $((Btn 'Environment: ').Current.Name) trustBox=$(Trust)"
+    } else {
+      $oneMenu = [bool]((MenuEntry 'Folders') -or (FolderBoxes).Count)
+      $pb = PlaceBtn; if ($pb) { Collapse $pb }
+      Say "place menu was: $was (one menu: $oneMenu)"
+    }
   }
 
-  if ($FolderName) {
-    Expand (Btn 'Folder: ')
-    $f = @(All | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.RadioButton' -and $_.Current.Name -eq $FolderName })[0]
+  if ($FolderName -and $oneMenu) {
+    Expand (PlaceBtn)
+    $box = FolderBox $FolderName
+    if (-not $box) { $more = MenuEntry 'Folders'; if ($more) { Expand $more; $box = FolderBox $FolderName } }
+    if (-not $box) { Say "folder '$FolderName' is not in the menu's folder list" }
+    elseif (-not (IsOn $box)) {
+      # Ticking a folder replaces the chosen one and closes the menu.
+      $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep -Milliseconds 1300
+      Say "chose folder '$FolderName'"
+    }
+    # Read it back from a freshly opened menu: the wanted folder is ticked, and no other folder is.
+    $pb = PlaceBtn; if ($pb) { Collapse $pb }
+    Expand (PlaceBtn)
+    $on = @(FolderBoxes | Where-Object { IsOn $_ })
+    $boxOk = ($on.Count -eq 1) -and ($on[0].Current.Name -eq $FolderName)
+    $pb = PlaceBtn; if ($pb) { Collapse $pb }
+    Say "folder now: $((PlaceBtn).Current.Name) ticked=$($on.Count) ok=$boxOk trustBox=$(Trust)"
+    if (Trust) { Say "STOP: trust box after folder choice; not pressing anything"; return }
+  } elseif ($FolderName) {
+    $fb = Btn 'Folder: '
+    if (-not $fb) { Say "NOT sent: the new chat has no menu that lists folders"; return }
+    Expand $fb
+    $f = @(All | Where-Object { (Kind $_) -eq 'ControlType.RadioButton' -and $_.Current.Name -eq $FolderName })[0]
     if ($f) { Pick $f } else { Say "folder '$FolderName' not in recent list" }
     $fb = Btn 'Folder: '; if ($fb) { Collapse $fb }
     Say "folder now: $((Btn 'Folder: ').Current.Name) trustBox=$(Trust)"
     if (Trust) { Say "STOP: trust box after folder choice; not pressing anything"; return }
   }
   if ($Model) {
+    if (-not (Btn 'Model: ')) { Say "NOT sent: the new chat has no Model menu"; return }
     Expand (Btn 'Model: ')
     Pick (@(All | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.RadioButton' -and $_.Current.Name -eq $Model })[0])
     if ($Effort) {
@@ -91,10 +146,20 @@ try {
   $txt = ''; if ($edit) { try { $txt = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { try { $txt = $edit.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(300) } catch {} } }
   $send = @($a | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $_.Current.Name -eq 'Send' -and $_.Current.IsEnabled })
   $mOk = (-not $Model) -or ((Btn 'Model: ').Current.Name -eq "Model: $Model $Effort".Trim())
-  $fOk = (-not $FolderName) -or ((Btn 'Folder: ').Current.Name -match [regex]::Escape($FolderName) + '$')
   $eb = Btn 'Environment: '
-  $eOk = (-not $eb) -or ($eb.Current.Name -eq 'Environment: This computer')
+  if ($oneMenu) {
+    # One menu: a folder on this computer is ticked, and it is the only one.
+    $fOk = (-not $FolderName) -or $boxOk
+    $eOk = $true
+  } else {
+    $fb = Btn 'Folder: '
+    $fOk = (-not $FolderName) -or ([bool]$fb -and $fb.Current.Name -match [regex]::Escape($FolderName) + '$')
+    $eOk = (-not $eb) -or ($eb.Current.Name -eq 'Environment: This computer')
+  }
   if (-not $eOk) { Say "NOT sent: environment is $($eb.Current.Name), not this computer"; return }
+  if ($NoSend -and $txt.StartsWith($Label) -and $send.Count -eq 1 -and $mOk -and $fOk -and -not (Trust)) {
+    Say "WOULD SEND: every check passed; this was a test run, so Send was not pressed"; return
+  }
   if ($txt.StartsWith($Label) -and $send.Count -eq 1 -and $mOk -and $fOk -and -not (Trust)) {
     $send[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Say "SEND pressed after $([int]((Get-Date)-$t0).TotalSeconds) s"
@@ -109,6 +174,13 @@ try {
     Say "result file present: $(Test-Path $WaitFile) after $([int]((Get-Date)-$t0).TotalSeconds) s"
     if (Test-Path $WaitFile) { Get-Content $WaitFile | ForEach-Object { Say "  $_" } }
   }
+} catch {
+  # A menu or button was not where this helper expects it. Say so in one line the owner can read, never
+  # an empty failure.
+  $why = "$($_.Exception.Message)" -replace '\s+', ' '
+  $typed = $false; try { $typed = (PromptText).StartsWith($Label) } catch {}
+  if ($typed) { Say "STAGED: the request is typed into a new chat in the app, but Send was not pressed" }
+  Say "NOT sent: the new chat screen was not as expected ($why)"
 } finally {
   # Lower the app again. After a send, hand focus back to the window that had it. After a stop, the app stays
   # in front so the waiting request is the first thing seen.

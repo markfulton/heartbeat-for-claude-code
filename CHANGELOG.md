@@ -1,5 +1,14 @@
 # Heartbeat changelog
 
+## 0.14.1
+
+Fixed: a Start or a request could be typed into a new chat and never sent.
+
+- The Claude desktop app changed the menu where a new chat's folder is chosen: one menu, shown as "Folder" or "Environment", in place of two. Heartbeat looked for the old menu, did not find the folder, and stopped before pressing Send. It now reads both.
+- A folder that is not among the recent ones is now found under the menu's "Folders" list.
+- When a start still fails, the message says why. It no longer arrives empty.
+- After updating, the scheduled task needs no change.
+
 ## 0.14.0
 
 Ambitious mode suggests larger work, more often.
