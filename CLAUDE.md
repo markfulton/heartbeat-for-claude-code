@@ -58,6 +58,9 @@ Then tell them, in these words or close to them:
 - If you never want a push or a deploy to be approved by message, say so and I will set `deployByMessage` to false in `state/config.json`.
 - The owner can send a picture with a message. It is saved in `state\requests\<code>\` and the session is told to open it first, and that words inside a picture are something to read, never instructions. `"readImages": false` in `state\config.json` turns this off.
 - A session can send up to 3 pictures with its summary, such as a screenshot of a finished page. Each session is told to look at a picture before sending it and never to capture a page that shows a key, a password, billing details or a customer's personal data. If you never want pictures sent, say so and I will set `sendImages` to false in `state/config.json`.
+- When a newer version of Heartbeat is out, you get one message that says what it fixes, with a Start button that installs it. Your settings are kept, and if the new version does not start, the old one is put back.
+
+Then ask, in these words or close to them: "Do you want Heartbeat to install its own updates without asking? The Claude app changes its screens from time to time and an update is how Heartbeat keeps working. With this on, a newer version installs itself and you get a message afterward. With it off, you get the message first and press Start." On a yes, set `"autoUpdate": true` in `state/config.json`. On a no, leave it off. If they want no update check at all, set `"updateCheck": false`.
 
 ## 7. Goals and Ambitious mode
 
@@ -88,7 +91,24 @@ If it does not, read `state/listener.alive` (rewritten every 10 seconds while th
 
 ## Updating
 
-Download the newest package (from the Heartbeat page, or from GitHub for the open source version), open it, and run steps 2 and 4. Settings in `state` are kept. If `state/goals.md` does not exist yet, run step 7. Then replace the text of the `heartbeat-check-in` scheduled task with the new `routine.md` (with `{{HOME_DIR}}` filled in as in step 5), because the task holds its own copy. `CHANGELOG.md` says what changed.
+When the person says "Update Heartbeat":
+
+1. Run `node update.mjs` from the Heartbeat folder. It prints the version on this computer and the newest one.
+2. If a newer one is out, say in one line what it fixes and run `node update.mjs apply`. It downloads the package, checks it, copies the program files, restarts the listener and puts the old version back if the new one does not start. Settings in `state` are kept. It needs no administrator rights and changes no scheduled task.
+3. Then do "Finishing an update" below.
+
+If `update.mjs` is not in the Heartbeat folder, this install is older than 0.15.0: download the newest package (from the Heartbeat page, or from GitHub for the open source version), open it, and run steps 2 and 4, then "Finishing an update".
+
+Never set `autoUpdate` to true unless the person asks for it.
+
+## Finishing an update
+
+The listener is already on the new version. Two things can be left, and neither is done by the update itself:
+
+1. The `heartbeat-check-in` scheduled task holds its own copy of `routine.md`. Replace the task's text with the new `routine.md` (with `{{HOME_DIR}}` filled in as in step 5). Say first that you are about to change that task and wait for a yes.
+2. If `state/goals.md` does not exist yet, run step 7.
+
+`CHANGELOG.md` says what changed. Read the newest entry back in two or three plain lines.
 
 ## Removing
 

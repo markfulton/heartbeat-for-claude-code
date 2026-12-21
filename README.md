@@ -99,7 +99,7 @@ The steps for the open source version. Your agent does most of them, and it will
 7. Read the first brief it writes. It starts in shadow mode, where nothing is sent, and goes live on your yes.
 8. If you want to start work by message, ask your agent to turn on `workByMessage`.
 
-Updating is the same download again; your settings in `state` are kept.
+Updating needs no download. When a newer version is out, Heartbeat sends you one message with a Start button that installs it, and your settings in `state` are kept. See [Updates](#updates).
 
 If step 2 to step 5 is more than you wanted to do, [the hosted version skips them](https://club.reinventing.ai/heartbeat?utm_source=github&utm_medium=readme&utm_campaign=heartbeat&utm_content=selfhost-skip#pricing).
 
@@ -126,6 +126,7 @@ If step 2 to step 5 is more than you wanted to do, [the hosted version skips the
 | `start-session.ps1`, `send-to-session.ps1` | Open a session in the desktop app, or put a message into one |
 | `app-window.ps1` | Raises the Claude window above the others while a helper works, so a window in front of it cannot stall a start |
 | `install.mjs` | Copies the files, starts the listener at sign in, and removes it again |
+| `update.mjs` | Checks for a newer version, installs it, and puts the old one back if the new one does not start |
 | `CLAUDE.md` | The setup steps your agent follows |
 
 ## Ambitious mode
@@ -141,6 +142,18 @@ Setup asks for your goals and whether you want Ambitious mode on. It is off unle
 - A suggestion never starts by itself. Press Start and the work begins on your computer, under the same limits as every other session.
 - To turn it on or off later, open the Heartbeat folder in the Claude desktop app and send: **Turn on Ambitious mode.** or **Turn off Ambitious mode.** It cannot be turned on or off by message.
 - It uses your Claude plan on each suggestion run.
+
+## Updates
+
+The Claude desktop app changes its screens from time to time, and an update is how Heartbeat keeps working.
+
+- When a newer version is out, you get one message that says what it fixes, with a Start button. Press Start and it installs itself in about a minute. No session opens and it uses none of your Claude plan.
+- Your settings, goals and connection in `Heartbeat\state` are kept.
+- The new version is checked before it is installed. If it does not start, the old version is put back and keeps running, and you are told.
+- The open source version learns of a new version by reading the `VERSION` file of this repository once a day, and it installs from this repository. The hosted version is told by the Heartbeat service.
+- To have Heartbeat install updates without asking, open the Heartbeat folder in the Claude desktop app and send: **Turn on automatic updates.** It is off unless you turn it on.
+- To update by hand at any time, send: **Update Heartbeat.**
+- To turn the update check off, set `"updateCheck": false` in `Heartbeat\state\config.json`.
 
 ## Safety
 
@@ -164,7 +177,7 @@ The program on your computer is open. The service that links your phone in two c
 Yes, both ways. The sessions it starts and its scheduled check ins run on your own Claude plan.
 
 **What leaves my computer?**
-In standalone mode, the briefs, your requests and the summaries pass through Telegram and nothing else. In the hosted version they also pass through the Heartbeat service. The work itself always runs on your computer.
+In standalone mode, the briefs, your requests and the summaries pass through Telegram and nothing else. Once a day Heartbeat also reads one public file in this repository to see whether a newer version is out; that read sends nothing about you or your computer. In the hosted version they also pass through the Heartbeat service. The work itself always runs on your computer.
 
 **Does it work on a Mac, or with another agent?**
 Heartbeat runs on Windows with Claude Code in the Claude desktop app today. Mac comes later.

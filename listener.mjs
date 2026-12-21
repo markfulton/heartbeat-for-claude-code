@@ -17,6 +17,7 @@ import { spawn, execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { call, mode, fetchImage } from "./transport.mjs";
 import { listImages, prepare, saveInbound, MAX_IMAGES } from "./images.mjs";
+import { VERSION, newer, readState, saveState, summaryOf, latestFromGithub, install, startCopy, putBack } from "./update.mjs";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATE = path.join(ROOT, "state");
@@ -52,7 +53,7 @@ if (fs.existsSync(LOCK)) {
 }
 try { fs.writeFileSync(LOCK, String(process.pid), { flag: "wx" }); }
 catch { console.log(`${stamp()} another listener took the lock first; exiting`); process.exit(0); }
-const health = { pid: process.pid, up: stamp(), lastPollOk: null, failures: 0, phase: "starting", loopAt: stamp() };
+const health = { pid: process.pid, version: VERSION, up: stamp(), lastPollOk: null, failures: 0, phase: "starting", loopAt: stamp() };
 // The poll loop marks every pass. While it is idle or polling, two minutes without a pass means it is stuck on
 // something that will never answer, so the process ends and the watchdog starts a clean one. A session start is
 // allowed to take long (it waits while the screen is locked), so that phase is never treated as a stall.
@@ -61,12 +62,12 @@ let loopMs = Date.now();
 const mark = (phase) => { health.phase = phase; health.loopAt = stamp(); loopMs = Date.now(); };
 const beat = () => {
   try { fs.writeFileSync(ALIVE, JSON.stringify({ ...health, at: stamp() })); } catch {}
-  if (health.phase !== "starting work" && Date.now() - loopMs > STALL_MS) {
+  if (health.phase !== "starting work" && health.phase !== "updating" && Date.now() - loopMs > STALL_MS) {
     log(`poll loop stalled for ${Math.round((Date.now() - loopMs) / 1000)}s in phase "${health.phase}"; exiting so the watchdog restarts it`);
     process.exit(1);
   }
 };
-beat(); setInterval(beat, 10000);
+beat(); let beatTimer = setInterval(beat, 10000);
 // Anything unexpected is written to the log, then the process ends so the watchdog starts a clean one.
 process.on("uncaughtException", (e) => { log(`fatal: ${e?.stack || e}`); process.exit(1); });
 process.on("unhandledRejection", (e) => { log(`fatal (rejection): ${e?.stack || e}`); process.exit(1); });
@@ -189,7 +190,17 @@ function sessionRecordFor(marker, sinceMs) {
   return best;
 }
 
+// Work in flight that a restart would lose. An update waits until both are zero.
+let linking = 0, sending = 0;
+// Set while a new copy of the listener is being started after an update: the watchers in this copy stop,
+// because the new copy picks the same work up and one result must never be sent twice.
+let handingOver = false;
+
 async function linkSession(code, file, p, marker, sinceMs) {
+  linking++;
+  try { await findSession(code, file, p, marker, sinceMs); } finally { linking--; }
+}
+async function findSession(code, file, p, marker, sinceMs) {
   for (let i = 0; i < 12; i++) {
     await new Promise((r) => setTimeout(r, 4000));
     const rec = sessionRecordFor(marker, sinceMs);
@@ -236,6 +247,8 @@ function markDeclined(code) {
     const p = JSON.parse(fs.readFileSync(file, "utf8"));
     if (p.status !== "open") return;
     p.status = "declined"; p.declined_at = stamp(); fs.writeFileSync(file, JSON.stringify(p, null, 2));
+    // Skip under an update message: that version is not offered again. The next version is.
+    if (p.kind === "update" && p.version) saveState({ skipped: p.version });
     log(`${code}: skipped on the phone`);
   } catch {}
 }
@@ -248,9 +261,13 @@ async function reportStartFailure(code, file, p, out) {
   // not sent twice (start fix, 2026-12-09).
   const staged = /STAGED:/.test(out);
   if (staged) { p.staged = true; fs.writeFileSync(file, JSON.stringify(p, null, 2)); }
-  await call({ op: "send", kind: "result", ref: code, body: staged
+  // A start usually fails because the Claude app changed its screen, and a newer Heartbeat is the fix.
+  const ready = updateCheckOn() ? pendingUpdate() : null;
+  const hint = ready ? ` Heartbeat ${ready.version} is ready and may fix this.` : "";
+  await call({ op: "send", kind: "result", ref: code, body: (staged
     ? "Your request is typed into a new chat in the Claude app on your computer, but I could not press Send, so it has not started. Press Send when you are back at the computer."
-    : "I could not start that on your computer, so nothing ran. Send it again in a minute." });
+    : "I could not start that on your computer, so nothing ran. Send it again in a minute.") + hint });
+  if (ready && !autoUpdateOn()) await sendUpdateNotice({ afterFailure: true }).catch(() => {});
 }
 
 async function start(code, note = "") {
@@ -258,6 +275,8 @@ async function start(code, note = "") {
   if (!fs.existsSync(file)) { log(`${code}: approved by message but no proposal file here; ignored`); await call({ op: "result", code, state: "failed", result: "No such proposal on this computer" }); return; }
   const p = JSON.parse(fs.readFileSync(file, "utf8"));
   if (p.status !== "open") { log(`${code}: already ${p.status}; ignored`); return; }
+  // Start under an update message installs the update. No session is opened and no model is used.
+  if (p.kind === "update") { await runUpdate({ code, file, p }); return; }
   if (p.expires && new Date(p.expires) < new Date()) { p.status = "expired"; fs.writeFileSync(file, JSON.stringify(p, null, 2)); log(`${code}: expired; ignored`); await call({ op: "result", code, state: "failed", result: "Expired before it was approved" }); return; }
   p.status = "starting"; p.approved_at = stamp(); fs.writeFileSync(file, JSON.stringify(p, null, 2));
   const brief = path.join(PROPOSALS, `${code}.md`);
@@ -292,17 +311,23 @@ async function start(code, note = "") {
 
 async function watchResult(code, file, resultFile) {
   const until = Date.now() + RESULT_WAIT_MS;
-  while (Date.now() < until && !fs.existsSync(resultFile)) await new Promise((r) => setTimeout(r, 3000));
+  while (Date.now() < until && !handingOver && !fs.existsSync(resultFile)) await new Promise((r) => setTimeout(r, 3000));
+  if (handingOver) return;
   if (!fs.existsSync(resultFile)) { log(`${code}: no result file after ${RESULT_WAIT_MS / 60000} minutes; left as started`); return; }
   await new Promise((r) => setTimeout(r, 1500));
+  // From here to the file write nothing waits, so either this copy reports the result or a new copy does, never both.
+  if (handingOver) return;
   const result = clean(fs.readFileSync(resultFile, "utf8"), 1400);
   const p = JSON.parse(fs.readFileSync(file, "utf8"));
   p.status = "done"; p.finished_at = stamp(); p.result = result; fs.writeFileSync(file, JSON.stringify(p, null, 2));
-  await call({ op: "result", code, state: "done", result: result.slice(0, 300) });
-  const sent = await call({ op: "send", kind: "result", ref: code, body: result });
-  log(`${code}: done. result message: ${sent.json?.sent ? `sent by ${sent.json.channel ?? "text"}` : `not sent (${sent.json?.reason ?? sent.status})`}`);
-  // Pictures follow the message they belong to. A message that was held (paused, quiet hours, the daily limit) takes its pictures with it.
-  if (sent.json?.sent) await sendImages(code, file, imageDirFor(resultFile)).catch((e) => log(`${code}: images failed: ${e.message}`));
+  sending++;
+  try {
+    await call({ op: "result", code, state: "done", result: result.slice(0, 300) });
+    const sent = await call({ op: "send", kind: "result", ref: code, body: result });
+    log(`${code}: done. result message: ${sent.json?.sent ? `sent by ${sent.json.channel ?? "text"}` : `not sent (${sent.json?.reason ?? sent.status})`}`);
+    // Pictures follow the message they belong to. A message that was held (paused, quiet hours, the daily limit) takes its pictures with it.
+    if (sent.json?.sent) await sendImages(code, file, imageDirFor(resultFile)).catch((e) => log(`${code}: images failed: ${e.message}`));
+  } finally { sending--; }
 }
 
 // Up to three pictures the session saved beside its message, one call each, after the message itself.
@@ -401,34 +426,232 @@ async function startRequest(q) {
   watchResult(code, file, resultFile).catch((e) => log(`${code}: result watch failed: ${e.message}`));
 }
 
-log(`listener up, pid ${process.pid}, ${mode()} mode, polling every ${POLL_MS / 1000}s`);
-// A restart must not lose work in flight: pick up every item that was started and has not reported yet.
-for (const dir of [REQUESTS, PROPOSALS]) {
-  let names = []; try { names = fs.readdirSync(dir).filter((n) => n.endsWith(".json")); } catch {}
-  for (const n of names) {
+/* ---------------------------------------------------------------- updates */
+
+// update.mjs says what an install does. This part decides when. A newer version gets ONE message, with a
+// Start button that installs it; a reminder follows a week later, twice at most. With "autoUpdate": true
+// in state\config.json the listener installs it by itself and tells you afterward. "updateCheck": false
+// turns all of it off. An install never opens a session and uses none of your Claude plan.
+const updateCheckOn = () => config().updateCheck !== false;
+const autoUpdateOn = () => config().autoUpdate === true;
+const REMIND_MS = 7 * 24 * 3600 * 1000;
+const MAX_NOTICES = 3;
+const BUTTON_MS = 12 * 3600 * 1000;
+const RETRY_MS = 6 * 3600 * 1000;
+const GITHUB_EVERY_MS = 24 * 3600 * 1000;
+const HOUR_MS = 3600 * 1000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stampAt = (ms) => new Date(ms).toLocaleString("sv-SE").replace(" ", "T");
+let nextNoticeTry = 0, nextGithubTry = 0, nextAnnounceTry = 0, seenVersion = readState().seen?.version ?? "";
+
+/** The newer version this computer has heard of, or null when it is current. */
+function pendingUpdate() { const seen = readState().seen; return seen?.version && newer(seen.version, VERSION) ? seen : null; }
+function noteLatest(latest) {
+  const version = String(latest?.version ?? "");
+  if (!newer(version, VERSION) || version === seenVersion) return;
+  seenVersion = version;
+  saveState({ seen: { version, summary: clean(String(latest.summary ?? ""), 240), at: stamp() } });
+  log(`update: ${version} is available (this computer has ${VERSION})`);
+}
+
+/** Standalone only: read the public VERSION file of the open source repository, once a day. */
+async function githubCheck() {
+  if (mode() !== "standalone" || !updateCheckOn() || Date.now() < nextGithubTry) return;
+  const last = new Date(readState().lastCheck || 0).getTime();
+  if (Date.now() - last < GITHUB_EVERY_MS) { nextGithubTry = last + GITHUB_EVERY_MS; return; }
+  nextGithubTry = Date.now() + HOUR_MS;
+  const latest = await latestFromGithub();
+  if (!latest) return;
+  saveState({ lastCheck: new Date().toISOString() });
+  noteLatest(latest);
+}
+
+function nextProposalCode() {
+  let n = 1;
+  try { for (const f of fs.readdirSync(PROPOSALS)) { const m = f.match(/^P(\d+)\.json$/); if (m) n = Math.max(n, Number(m[1]) + 1); } } catch {}
+  return n;
+}
+function setProposalStatus(code, status) {
+  const file = path.join(PROPOSALS, `${code}.json`);
+  try { const p = JSON.parse(fs.readFileSync(file, "utf8")); if (p.status === "open") { p.status = status; fs.writeFileSync(file, JSON.stringify(p, null, 2)); } } catch {}
+}
+const proposalStatus = (code) => { try { return JSON.parse(fs.readFileSync(path.join(PROPOSALS, `${code}.json`), "utf8")).status; } catch { return null; } };
+
+/** The one message about a newer version, with a Start button that installs it. */
+async function sendUpdateNotice({ afterFailure = false } = {}) {
+  const pending = pendingUpdate();
+  if (!pending || !updateCheckOn() || Date.now() < nextNoticeTry) return;
+  const st = readState();
+  const told = st.notified?.version === pending.version ? st.notified : null;
+  const age = told ? Date.now() - new Date(told.at).getTime() : Infinity;
+  if (afterFailure) { if (age < BUTTON_MS) return; }
+  else {
+    if (st.skipped === pending.version || (told?.code && proposalStatus(told.code) === "declined")) return;
+    if (told && (age < REMIND_MS || told.count >= MAX_NOTICES)) return;
+  }
+  // A message that is held (quiet hours, paused, the daily limit) is tried again in an hour, not on every pass.
+  nextNoticeTry = Date.now() + HOUR_MS;
+  if (told?.code) setProposalStatus(told.code, "replaced");
+  const title = `Update Heartbeat to ${pending.version}`;
+  let code = "";
+  for (let n = nextProposalCode(), tries = 0; tries < 5 && !code; n++, tries++) {
     try {
-      const file = path.join(dir, n); const j = JSON.parse(fs.readFileSync(file, "utf8"));
-      const code = j.code || n.replace(/\.json$/, "");
-      const age = Date.now() - new Date(j.started_at || 0).getTime();
-      if (j.status === "started" && !j.result && age < RESULT_WAIT_MS) {
-        log(`${code}: still running from before the restart; watching for its result again`);
-        watchResult(code, file, path.join(RESULTS, `${code}.md`)).catch((e) => log(`${code}: result watch failed: ${e.message}`));
-      }
+      fs.writeFileSync(path.join(PROPOSALS, `P${n}.json`), JSON.stringify({ code: `P${n}`, title, kind: "update", source: "update", version: pending.version, status: "open", made: stamp(), expires: stampAt(Date.now() + BUTTON_MS) }, null, 2), { flag: "wx" });
+      code = `P${n}`;
     } catch {}
   }
+  const lead = `Heartbeat ${pending.version} is ready for this computer.${pending.summary ? ` ${pending.summary}` : ""}`;
+  const byHand = " To install it, open the Heartbeat folder in the Claude app on your computer and say: Update Heartbeat.";
+  let sent = code
+    ? await call({ op: "send", kind: "update", body: `${lead} Press Start below and it installs itself in about a minute. Your settings are kept and it uses none of your Claude plan.`, actions: [{ code, title }] }).catch((e) => ({ json: { sent: false, reason: e.message } }))
+    : { json: { sent: false, reason: "too many open proposals" } };
+  // Six suggestions can wait at once. When they are all taken the message goes without a button.
+  if (!sent.json?.sent && /too many open proposals|already used/i.test(String(sent.json?.reason ?? ""))) {
+    if (code) setProposalStatus(code, "unsent");
+    code = "";
+    sent = await call({ op: "send", kind: "update", body: lead + byHand }).catch((e) => ({ json: { sent: false, reason: e.message } }));
+  }
+  if (!sent.json?.sent) { if (code) setProposalStatus(code, "unsent"); log(`update: message about ${pending.version} not sent (${sent.json?.reason ?? sent.status}); trying again in an hour`); return; }
+  saveState({ notified: { version: pending.version, at: stamp(), code: code || null, count: (told?.count ?? 0) + 1 } });
+  log(`update: told the owner about ${pending.version}${code ? ` (${code})` : ", without a button"}`);
 }
+
+/** After an install: say once which version is running. */
+async function announceIfDue() {
+  const a = readState().applied;
+  if (!a || a.announced || !a.confirmed || a.version !== VERSION || Date.now() < nextAnnounceTry) return;
+  nextAnnounceTry = Date.now() + HOUR_MS / 2;
+  let summary = ""; try { summary = summaryOf(fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8"), VERSION); } catch {}
+  const more = a.routineChanged ? " One step is left for you: the check in keeps its own copy of its instructions, and they changed in this version. Open the Heartbeat folder in the Claude app on your computer and say: Finish the Heartbeat update." : "";
+  const sent = await call({ op: "send", kind: "update", body: `Heartbeat on this computer is now ${VERSION}.${summary ? ` ${summary}` : ""}${more}` }).catch(() => null);
+  // A day of held messages is enough: the version is in the log and in node update.mjs.
+  if (sent?.json?.sent || Date.now() - new Date(a.at).getTime() > 24 * HOUR_MS) saveState({ applied: { ...a, announced: true } });
+  if (sent?.json?.sent) log(`update: told the owner that ${VERSION} is running`);
+}
+
+// A copy started by an update says "I run" once, on its first pass. Until it does, the copy that started it waits.
+let confirmPending = (() => { const a = readState().applied; return Boolean(a && a.version === VERSION && !a.confirmed); })();
+function confirmRunning() {
+  if (!confirmPending) return;
+  confirmPending = false;
+  const a = readState().applied;
+  if (a && a.version === VERSION) saveState({ applied: { ...a, confirmed: true, pid: process.pid } });
+  log(`update: ${VERSION} is running`);
+}
+
+async function updateFailed(version, reason, { code, file, p }) {
+  log(`update: ${version || "the newest version"} was not installed: ${reason}`);
+  const before = readState().failed;
+  const firstTime = !(before?.version === version && before.told);
+  saveState({ failed: { version, at: stamp(), reason, told: true } });
+  if (p) {
+    p.status = "failed"; p.error = reason; fs.writeFileSync(file, JSON.stringify(p, null, 2));
+    await call({ op: "result", code, state: "failed", result: `update: ${reason}`.slice(0, 300) }).catch(() => {});
+  }
+  // By itself it says so once per version. After a Start it always answers.
+  if (code || firstTime) {
+    const next = code || !autoUpdateOn() ? " To try again, open the Heartbeat folder in the Claude app on your computer and say: Update Heartbeat." : " It will try again later.";
+    await call({ op: "send", kind: "update", ...(code ? { ref: code } : {}), body: `Heartbeat ${version} did not install: ${reason}. This computer is still running ${VERSION} and nothing was changed.${next}` }).catch(() => {});
+  }
+  mark("idle");
+}
+
+/** Installs the newest version and hands over to it. Called on a Start under the update message, or by itself with autoUpdate on. */
+async function runUpdate({ code = null, file = null, p = null } = {}) {
+  const item = { code, file, p };
+  if (p) {
+    p.status = "starting"; p.approved_at = stamp(); fs.writeFileSync(file, JSON.stringify(p, null, 2));
+    if (!newer(p.version, VERSION)) {
+      p.status = "done"; p.finished_at = stamp(); p.result = `Already on ${VERSION}`; fs.writeFileSync(file, JSON.stringify(p, null, 2));
+      await call({ op: "result", code, state: "done", result: p.result }).catch(() => {});
+      await call({ op: "send", kind: "update", ref: code, body: `This computer already has Heartbeat ${VERSION}. Nothing to install.` }).catch(() => {});
+      return;
+    }
+    await call({ op: "result", code, state: "started" }).catch(() => {});
+    // Let a session that just started be linked and a result that is going out finish first.
+    for (let i = 0; i < 60 && (linking || sending); i++) await sleep(2000);
+  }
+  const target = pendingUpdate()?.version ?? p?.version ?? "";
+  mark("updating");
+  log(`update: installing ${target || "the newest version"}${code ? ` (${code}, Start pressed on the phone)` : " (autoUpdate is on)"}`);
+  const done = await install({ log });
+  if (!done.ok) return updateFailed(target, done.reason || "it did not install", item);
+
+  saveState({ applied: { version: done.version, from: done.from, at: stamp(), routineChanged: done.routineChanged, confirmed: false, announced: false }, failed: null });
+  // Hand over: stop this copy's watchers, give up the lock, start the new copy and wait for it to say it runs.
+  handingOver = true;
+  clearInterval(beatTimer);
+  release();
+  const up = await startCopy();
+  if (up.ok) {
+    log(`update: ${done.version} is running as process ${up.pid}; this copy (${VERSION}) stops now`);
+    if (p) {
+      p.status = "done"; p.finished_at = stamp(); p.result = `Updated to ${done.version}`; fs.writeFileSync(file, JSON.stringify(p, null, 2));
+      await call({ op: "result", code, state: "done", result: p.result }).catch(() => {});
+    }
+    process.exit(0);
+  }
+  // The new copy did not come up. The old files go back and this copy carries on as before.
+  try { putBack(); } catch (e) { log(`update: could not put the old files back: ${e.message}`); }
+  try { fs.writeFileSync(LOCK, String(process.pid)); } catch {}
+  saveState({ applied: null });
+  handingOver = false;
+  beat(); beatTimer = setInterval(beat, 10000);
+  resumeWatches("the update was undone");
+  return updateFailed(done.version, `the new version did not start, so ${VERSION} was put back`, item);
+}
+
+/** One pass of the update logic, between polls. Never throws. */
+async function updateTick() {
+  try {
+    await githubCheck();
+    if (!updateCheckOn()) return;
+    await announceIfDue();
+    const pending = pendingUpdate();
+    if (!pending) return;
+    if (!autoUpdateOn()) return void (await sendUpdateNotice());
+    // An install by itself waits until no session is being linked and no result is going out.
+    if (linking || sending) return;
+    const failed = readState().failed;
+    if (failed?.version === pending.version && Date.now() - new Date(failed.at).getTime() < RETRY_MS) return;
+    await runUpdate();
+  } catch (e) { log(`update: check failed: ${e.message}`); }
+}
+
+log(`listener up, pid ${process.pid}, Heartbeat ${VERSION}, ${mode()} mode, polling every ${POLL_MS / 1000}s`);
+// A restart must not lose work in flight: pick up every item that was started and has not reported yet.
+function resumeWatches(why) {
+  for (const dir of [REQUESTS, PROPOSALS]) {
+    let names = []; try { names = fs.readdirSync(dir).filter((n) => n.endsWith(".json")); } catch {}
+    for (const n of names) {
+      try {
+        const file = path.join(dir, n); const j = JSON.parse(fs.readFileSync(file, "utf8"));
+        const code = j.code || n.replace(/\.json$/, "");
+        const age = Date.now() - new Date(j.started_at || 0).getTime();
+        if (j.status === "started" && !j.result && age < RESULT_WAIT_MS) {
+          log(`${code}: still running from before ${why}; watching for its result again`);
+          watchResult(code, file, path.join(RESULTS, `${code}.md`)).catch((e) => log(`${code}: result watch failed: ${e.message}`));
+        }
+      } catch {}
+    }
+  }
+}
+resumeWatches("the restart");
 let failures = 0;
 const pollFailed = (what) => { failures++; health.failures = failures; if (failures === 1 || failures % 60 === 0) log(`${what} (failure ${failures} in a row)`); };
 for (;;) {
   try {
     mark("polling");
-    if (!fs.existsSync(path.join(STATE, "PAUSED"))) {
-      const r = await call({ op: "poll" });
+    if (fs.existsSync(path.join(STATE, "PAUSED"))) confirmRunning();
+    else {
+      // The version goes along so the club can say when a newer one is out. Standalone mode ignores it.
+      const r = await call({ op: "poll", version: VERSION }).finally(confirmRunning);
       if (r.status === 401) { log("connection refused (device token or bot token); stopping"); process.exit(1); }
       if (r.status === 402 && (failures === 0 || failures % 720 === 0)) log("Heartbeat is not active on this club account; renew it at club.reinventing.ai/heartbeat and this computer works again by itself");
       if (r.status === 200) {
         if (failures) log(`poll ok again after ${failures} failures`);
         failures = 0; health.failures = 0; health.lastPollOk = stamp();
+        if (r.json?.latest) noteLatest(r.json.latest);
         const list = r.json?.approvals ?? (r.json?.approved ?? []).map((code) => ({ code, note: null }));
         // A suggestion you skipped on your phone is marked here, so Ambitious mode does not offer it again soon.
         for (const code of r.json?.declined ?? []) if (/^P\d{1,4}$/i.test(String(code))) markDeclined(String(code).toUpperCase());
@@ -438,6 +661,7 @@ for (;;) {
         }
       }
       else pollFailed(`poll answered ${r.status}`);
+      await updateTick();
     }
   } catch (e) { pollFailed(`poll error: ${e.message}`); }
   mark("idle");

@@ -1,5 +1,19 @@
 # Heartbeat changelog
 
+## 0.15.0
+
+Heartbeat now tells you when a newer version is out, and installs it from your phone.
+
+- When a newer version is out you get one message that says what it fixes, with a Start button. Press Start and Heartbeat installs it in about a minute. No session opens and it uses none of your Claude plan. A reminder follows a week later, twice at most. Skip means that version is not offered again.
+- Your settings, goals and connection in `state` are never overwritten.
+- The new version is checked before it is installed and has 90 seconds to show it runs. If it does not, the old version is put back and keeps running, and you are told.
+- When a start fails and a newer version is waiting, the failure message says so.
+- New, optional: `"autoUpdate": true` in `state\config.json` installs a newer version by itself and tells you afterward. It is off unless you turn it on.
+- New command: `node update.mjs` says which version you have and which is newest; `node update.mjs apply` installs the newest one. This replaces downloading the package by hand.
+- The hosted version learns of a new version from the club, in the check it already makes. The open source version reads one public file in the GitHub repository once a day. `"updateCheck": false` in `state\config.json` turns the check off.
+- When the check in instructions changed in a version, the message after the install says so and gives you the one sentence to say in the Claude app.
+- New file: `update.mjs`. This first update is still installed by hand; later ones are not.
+
 ## 0.14.1
 
 Fixed: a Start or a request could be typed into a new chat and never sent.

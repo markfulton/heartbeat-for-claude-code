@@ -159,6 +159,8 @@ const slug = (text) => String(text ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "
 function blockers(at) {
   const day = 24 * 3600 * 1000, out = [];
   for (const p of proposals()) {
+    // The Start button under an update message is not a suggestion.
+    if (p.source === "update") continue;
     const f = fate(p, at);
     const made = new Date(p.made || 0).getTime();
     const ended = new Date(p.finished_at || p.started_at || p.made || 0).getTime();

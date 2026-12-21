@@ -18,7 +18,7 @@ const SOURCE = path.dirname(fileURLToPath(import.meta.url));
 const HOME = process.env.HEARTBEAT_HOME || path.join(os.homedir(), "Heartbeat");
 const STARTUP = process.env.HEARTBEAT_STARTUP_DIR || path.join(process.env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
 const VBS = path.join(STARTUP, "Heartbeat Listener.vbs");
-const FILES = ["VERSION", "LICENSE", "listener.mjs", "transport.mjs", "images.mjs", "shrink-image.ps1", "telegram-setup.mjs", "beat.mjs", "ambition.mjs", "send-brief.mjs", "connect.mjs", "install.mjs", "app-window.ps1", "start-session.ps1", "send-to-session.ps1", "routine.md", "CLAUDE.md", "README.md", "CHANGELOG.md"];
+const FILES = ["VERSION", "LICENSE", "listener.mjs", "transport.mjs", "images.mjs", "shrink-image.ps1", "telegram-setup.mjs", "beat.mjs", "ambition.mjs", "send-brief.mjs", "connect.mjs", "install.mjs", "update.mjs", "app-window.ps1", "start-session.ps1", "send-to-session.ps1", "routine.md", "CLAUDE.md", "README.md", "CHANGELOG.md"];
 
 const TASK = "Heartbeat Listener Watchdog";
 // The test setup points the Startup folder somewhere else; it must never touch real Windows tasks.
@@ -67,7 +67,7 @@ function files() {
   // An update never overwrites your settings.
   const config = path.join(HOME, "state", "config.json");
   if (!fs.existsSync(config)) {
-    fs.writeFileSync(config, JSON.stringify({ mode: "shadow", deployByMessage: true, direct: { folder: "", model: "", effort: "" } }, null, 2));
+    fs.writeFileSync(config, JSON.stringify({ mode: "shadow", deployByMessage: true, autoUpdate: false, direct: { folder: "", model: "", effort: "" } }, null, 2));
   }
   console.log(`installed in ${HOME}`);
 }
