@@ -16,14 +16,14 @@
 //     present, every script readable by Node. A package that fails a check is never installed.
 //   - The files in this folder are copied to state\update\backup, then the new package's own
 //     "install.mjs files" copies the program in. Nothing in state is overwritten: your settings stay.
-//   - The new listener is started and has 90 seconds to report that it runs. If it does not, the backup
+//   - The new listener is started and has two minutes to report that it runs. If it does not, the backup
 //     is put back and the old copy keeps running.
 //   - It never changes a scheduled task, a setting or a credential, and it uses none of your Claude plan.
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -49,7 +49,7 @@ const GITHUB = SOURCE_OVERRIDE
 const MAX_PACKAGE = 20 * 1024 * 1024;
 const MAX_FILE = 5 * 1024 * 1024;
 // How long a new copy has to say it runs before the old one is put back. Tests shorten it.
-const CONFIRM_MS = Number(process.env.HEARTBEAT_UPDATE_CONFIRM_MS) > 0 ? Number(process.env.HEARTBEAT_UPDATE_CONFIRM_MS) : 90000;
+const CONFIRM_MS = Number(process.env.HEARTBEAT_UPDATE_CONFIRM_MS) > 0 ? Number(process.env.HEARTBEAT_UPDATE_CONFIRM_MS) : 120000;
 const REQUIRED = ["VERSION", "listener.mjs", "transport.mjs", "install.mjs", "update.mjs"];
 
 const readJson = (file, fallback = null) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; } };
@@ -185,6 +185,23 @@ export function unzip(buf) {
   return files;
 }
 
+/**
+ * Runs Node on a script and waits for it without holding this process up: the listener keeps answering
+ * and keeps writing state\listener.alive while a package is checked and copied, however slow the computer is.
+ */
+function runNode(args, { cwd, env, timeoutMs }) {
+  return new Promise((resolve) => {
+    let out = "", done = false;
+    const finish = (status) => { if (!done) { done = true; clearTimeout(timer); resolve({ status, out }); } };
+    let child;
+    try { child = spawn(process.execPath, args, { cwd, env, windowsHide: true }); } catch { return resolve({ status: -1, out: "" }); }
+    const timer = setTimeout(() => { try { child.kill(); } catch {} finish(-1); }, timeoutMs);
+    child.stdout.on("data", (d) => (out += d)); child.stderr.on("data", (d) => (out += d));
+    child.on("error", () => finish(-1));
+    child.on("close", (code) => finish(code));
+  });
+}
+
 const topFiles = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name); } catch { return []; } };
 function emptyDir(dir) { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); }
 function restoreBackup() { for (const name of topFiles(BACKUP)) fs.copyFileSync(path.join(BACKUP, name), path.join(ROOT, name)); }
@@ -208,10 +225,10 @@ export async function install({ log = () => {} } = {}) {
 
     emptyDir(STAGED);
     for (const [name, bytes] of files) fs.writeFileSync(path.join(STAGED, name), bytes);
-    for (const name of [...files.keys()].filter((n) => n.endsWith(".mjs"))) {
-      const checked = spawnSync(process.execPath, ["--check", path.join(STAGED, name)], { windowsHide: true, encoding: "utf8", timeout: 30000 });
-      if (checked.status !== 0) return { ok: false, reason: `${name} in the package does not load` };
-    }
+    const scripts = [...files.keys()].filter((n) => n.endsWith(".mjs"));
+    const checks = await Promise.all(scripts.map((name) => runNode(["--check", path.join(STAGED, name)], { cwd: STAGED, timeoutMs: 180000 })));
+    const bad = scripts.find((_, i) => checks[i].status !== 0);
+    if (bad) return { ok: false, reason: `${bad} in the package does not load` };
     log(`update: package ${version} downloaded and checked (${files.size} files)`);
   } catch (e) {
     return { ok: false, reason: oneLine(e?.name === "TimeoutError" ? "the download timed out" : e?.message || "the download failed", 160) };
@@ -222,12 +239,9 @@ export async function install({ log = () => {} } = {}) {
     emptyDir(BACKUP);
     for (const name of topFiles(ROOT)) fs.copyFileSync(path.join(ROOT, name), path.join(BACKUP, name));
     // The new package installs itself the way a hand install does, into this folder. Settings in state are kept.
-    const ran = spawnSync(process.execPath, [path.join(STAGED, "install.mjs"), "files"], {
-      cwd: STAGED, windowsHide: true, encoding: "utf8", timeout: 60000,
-      env: { ...process.env, HEARTBEAT_HOME: ROOT },
-    });
+    const ran = await runNode([path.join(STAGED, "install.mjs"), "files"], { cwd: STAGED, env: { ...process.env, HEARTBEAT_HOME: ROOT }, timeoutMs: 180000 });
     const now = (() => { try { return fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim(); } catch { return ""; } })();
-    if (ran.status !== 0 || now !== version) throw new Error(oneLine((ran.stderr || ran.stdout || "").split("\n").filter(Boolean).pop() || "the files were not copied", 120));
+    if (ran.status !== 0 || now !== version) throw new Error(oneLine(ran.out.split("\n").filter(Boolean).pop() || "the files were not copied", 120));
   } catch (e) {
     try { restoreBackup(); } catch {}
     log(`update: ${version} was not installed (${e.message}); the files of ${from} were put back`);

@@ -67,7 +67,7 @@ const beat = () => {
     process.exit(1);
   }
 };
-beat(); let beatTimer = setInterval(beat, 10000);
+beat(); setInterval(beat, 10000);
 // Anything unexpected is written to the log, then the process ends so the watchdog starts a clean one.
 process.on("uncaughtException", (e) => { log(`fatal: ${e?.stack || e}`); process.exit(1); });
 process.on("unhandledRejection", (e) => { log(`fatal (rejection): ${e?.stack || e}`); process.exit(1); });
@@ -546,7 +546,7 @@ async function updateFailed(version, reason, { code, file, p }) {
   saveState({ failed: { version, at: stamp(), reason, told: true } });
   if (p) {
     p.status = "failed"; p.error = reason; fs.writeFileSync(file, JSON.stringify(p, null, 2));
-    await call({ op: "result", code, state: "failed", result: `update: ${reason}`.slice(0, 300) }).catch(() => {});
+    await call({ op: "result", code, state: "failed", result: `update: ${reason}`.slice(0, 300) }).catch((e) => log(`update: could not report the failure (${e.message})`));
   }
   // By itself it says so once per version. After a Start it always answers.
   if (code || firstTime) {
@@ -579,8 +579,8 @@ async function runUpdate({ code = null, file = null, p = null } = {}) {
 
   saveState({ applied: { version: done.version, from: done.from, at: stamp(), routineChanged: done.routineChanged, confirmed: false, announced: false }, failed: null });
   // Hand over: stop this copy's watchers, give up the lock, start the new copy and wait for it to say it runs.
+  // This copy keeps writing state\listener.alive while it waits, so the every minute check starts nothing in between.
   handingOver = true;
-  clearInterval(beatTimer);
   release();
   const up = await startCopy();
   if (up.ok) {
@@ -596,7 +596,7 @@ async function runUpdate({ code = null, file = null, p = null } = {}) {
   try { fs.writeFileSync(LOCK, String(process.pid)); } catch {}
   saveState({ applied: null });
   handingOver = false;
-  beat(); beatTimer = setInterval(beat, 10000);
+  beat();
   resumeWatches("the update was undone");
   return updateFailed(done.version, `the new version did not start, so ${VERSION} was put back`, item);
 }
