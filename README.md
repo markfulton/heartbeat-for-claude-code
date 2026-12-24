@@ -120,6 +120,7 @@ If step 2 to step 5 is more than you wanted to do, [the hosted version skips the
 | `telegram-setup.mjs` | Connects your own bot in standalone mode |
 | `connect.mjs` | Connects the computer to a hosted account with a one time code |
 | `beat.mjs` | Reads what your sessions did since the last check. No model tokens |
+| `questions.mjs` | Keeps which session asked you what, so an answered question is not asked again and your reply goes into the session that asked. No model tokens |
 | `routine.md` | The scheduled check in that writes the brief and the proposals |
 | `ambition.mjs` | Ambitious mode: reads your goals, decides when suggestions are due and refuses repeats. No model tokens |
 | `send-brief.mjs` | Sends the brief, with any suggestions and their Start and Skip buttons |

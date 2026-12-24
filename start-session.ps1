@@ -39,6 +39,16 @@ function IsOn($el) { try { "$($el.GetCurrentPattern([System.Windows.Automation.T
 # The folder's own box: the unticked one carries the "add to this session" words, the ticked one only the name.
 function FolderBox($name) { @(FolderBoxes | Where-Object { $_.Current.Name -like "$name , *" -or ($_.Current.Name -eq $name -and (IsOn $_)) })[0] }
 function MenuEntry($name) { @(All | Where-Object { (Kind $_) -eq 'ControlType.MenuItem' -and $_.Current.Name -eq $name })[0] }
+# The model menu's "Effort <level>" entry, and a step that leaves the model menu and its Effort list open.
+function EffortItem { @(All | Where-Object { (Kind $_) -eq 'ControlType.MenuItem' -and $_.Current.Name -like 'Effort *' })[0] }
+function EffortOpen {
+  if (-not (EffortItem)) { Expand (Btn 'Model: ') }
+  $it = EffortItem
+  if ($it) {
+    $st = ''; try { $st = "$($it.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState)" } catch {}
+    if ($st -ne 'Expanded') { Pick $it }
+  }
+}
 function Trust { @(All | Where-Object { $_.Current.Name -eq 'Trust workspace' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' }).Count }
 
 # Queue until unlock: never fire the link while the screen is locked.
@@ -62,10 +72,23 @@ try {
     # program can come to the front while this waits.
     if (((Get-Date) - $t0).TotalSeconds -ge $nextShow) { AppShow; $nextShow += 4 }
   }
-  Say "composer ready=$ready after $([int]((Get-Date)-$t0).TotalSeconds) s (window was minimized: $([bool]$wasMin); before: $stateBefore; now: $(AppState)) elements=$(@(All).Count) trustBox=$(Trust)"
+  Say "composer ready=$ready after $([int]((Get-Date)-$t0).TotalSeconds) s (window was minimized: $([bool]$wasMin); idle before: $($script:AppIdleBefore) s; before: $stateBefore; now: $(AppState)) elements=$(@(All).Count) trustBox=$(Trust)"
   if (-not $ready -or (Trust)) {
     if ((PromptText).StartsWith($Label)) { Say "STAGED: the request is typed into a new chat in the app, but Send could not be pressed" }
     Say "STOP: composer not usable"; return
+  }
+
+  # Runs on. The new chat screen now has a third menu, "Runs on: Local", with Local, Cloud and
+  # Other machines. It keeps the last choice like the others. Work started from a message always runs on this
+  # computer, so anything else is set back to Local here and checked again before Send.
+  $runsBtn = Btn 'Runs on: '
+  if ($runsBtn -and $runsBtn.Current.Name -ne 'Runs on: Local') {
+    Say "runs on was: $($runsBtn.Current.Name)"
+    Expand $runsBtn
+    $loc = @(All | Where-Object { (Kind $_) -eq 'ControlType.RadioButton' -and $_.Current.Name -eq 'Local' })[0]
+    if ($loc) { Pick $loc } else { Say "Local is not offered in the Runs on menu" }
+    $runsBtn = Btn 'Runs on: '; if ($runsBtn) { Collapse $runsBtn }
+    Say "runs on now: $((Btn 'Runs on: ').Current.Name) trustBox=$(Trust)"
   }
 
   # The composer remembers the last environment used (a cloud one, or another local one such as a drive).
@@ -95,13 +118,22 @@ try {
       Say "environment now: $((Btn 'Environment: ').Current.Name) trustBox=$(Trust)"
     } else {
       $oneMenu = [bool]((MenuEntry 'Folders') -or (FolderBoxes).Count)
-      $pb = PlaceBtn; if ($pb) { Collapse $pb }
       Say "place menu was: $was (one menu: $oneMenu)"
+      # Fewer openings: the menu used to open three times for every start. When the wanted folder is already
+      # the only one ticked, this one look is enough. The menu stays open for the folder step below.
+      if ($oneMenu -and $FolderName) {
+        $on = @(FolderBoxes | Where-Object { IsOn $_ })
+        if ($on.Count -eq 1 -and $on[0].Current.Name -eq $FolderName) { $boxOk = $true }
+      }
+      if (-not ($oneMenu -and $FolderName -and -not $boxOk)) { $pb = PlaceBtn; if ($pb) { Collapse $pb } }
     }
   }
 
-  if ($FolderName -and $oneMenu) {
-    Expand (PlaceBtn)
+  if ($FolderName -and $oneMenu -and $boxOk) {
+    Say "folder already: $((PlaceBtn).Current.Name) ticked=1 ok=True trustBox=$(Trust)"
+  } elseif ($FolderName -and $oneMenu) {
+    # The menu is still open from the look above.
+    if (-not (MenuEntry 'Folders') -and -not (FolderBoxes).Count) { Expand (PlaceBtn) }
     $box = FolderBox $FolderName
     if (-not $box) { $more = MenuEntry 'Folders'; if ($more) { Expand $more; $box = FolderBox $FolderName } }
     if (-not $box) { Say "folder '$FolderName' is not in the menu's folder list" }
@@ -133,8 +165,16 @@ try {
     Expand (Btn 'Model: ')
     Pick (@(All | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.RadioButton' -and $_.Current.Name -eq $Model })[0])
     if ($Effort) {
-      if (@(All | Where-Object { $_.Current.Name -like 'Effort *' }).Count -eq 0) { Expand (Btn 'Model: ') }
-      Pick (@(All | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.MenuItem' -and $_.Current.Name -like 'Effort *' })[0])
+      EffortOpen
+      # Ultracode is a check box in the Effort list that stays on from the last chat that used
+      # it. It makes a session plan and run a multi-agent workflow, which nobody asked for by message, so it
+      # is switched off for a start from a message.
+      $uc = @(All | Where-Object { (Kind $_) -eq 'ControlType.CheckBox' -and $_.Current.Name -like 'Ultracode*' })[0]
+      if ($uc -and (IsOn $uc)) {
+        $uc.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep -Milliseconds 900
+        Say "Ultracode was on; switched off"
+        EffortOpen
+      }
       $e = @(All | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'RadioButton|MenuItem' -and $_.Current.Name -match "^$Effort\b" })[0]
       if ($e) { Pick $e } else { Say "effort '$Effort' not offered" }
     }
@@ -157,6 +197,8 @@ try {
     $eOk = (-not $eb) -or ($eb.Current.Name -eq 'Environment: This computer')
   }
   if (-not $eOk) { Say "NOT sent: environment is $($eb.Current.Name), not this computer"; return }
+  $rb = Btn 'Runs on: '
+  if ($rb -and $rb.Current.Name -ne 'Runs on: Local') { Say "NOT sent: the new chat is set to $($rb.Current.Name), not this computer"; return }
   if ($NoSend -and $txt.StartsWith($Label) -and $send.Count -eq 1 -and $mOk -and $fOk -and -not (Trust)) {
     Say "WOULD SEND: every check passed; this was a test run, so Send was not pressed"; return
   }

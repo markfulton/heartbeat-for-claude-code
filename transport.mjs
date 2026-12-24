@@ -180,6 +180,16 @@ async function standalone(payload) {
         reply_markup: { inline_keyboard: [[{ text: "Start", callback_data: `a:${code}` }, { text: "Skip", callback_data: `d:${code}` }]] },
       });
     }
+    // Which questions this message asked, by its Telegram message id. A reply to the message itself
+    // (swipe it, or press and hold and choose Reply) is then known to answer that question. With your
+    // own bot there is no service that reads the reply, so the swipe is how Heartbeat knows.
+    const asked = (Array.isArray(payload.questions) ? payload.questions : []).map((q) => String(q?.code ?? "").toUpperCase()).filter((c) => /^Q\d{1,6}$/.test(c)).slice(0, 5);
+    const sentId = first.result?.message_id;
+    if (asked.length && sentId) {
+      const kept = Object.entries(t.asked ?? {}).slice(-29);
+      t.asked = Object.fromEntries([...kept, [String(sentId), asked]]);
+      saveTelegram(t);
+    }
     return { status: 200, json: { sent: true, channel: "telegram" } };
   }
 
@@ -241,8 +251,12 @@ async function standalone(payload) {
       if (cfg.workByMessage !== true) { await say("Starting work by message is off on this computer. Set \"workByMessage\": true in the Heartbeat state\\config.json to turn it on."); continue; }
       if ((t.requestsToday || 0) >= cap) { await say(`That is ${cap} requests today, which is the limit set on this computer. It resets at midnight.`); continue; }
       t.requestsToday = (t.requestsToday || 0) + 1;
-      requests.push({ code: nextRequestCode(t), text, title: null, followOf: null });
-      await say("On it. Starting that on your computer.");
+      // A reply to a message that asked exactly one question answers that question. The listener puts
+      // it into the session that asked, when that question is still open.
+      const about = t.asked?.[String(u.message?.reply_to_message?.message_id ?? "")];
+      const followOf = Array.isArray(about) && about.length === 1 ? about[0] : null;
+      requests.push({ code: nextRequestCode(t), text, title: null, followOf });
+      await say(followOf ? "On it. Passing that to your computer." : "On it. Starting that on your computer.");
     }
     // Saved before the work starts, so a restart never replays a message.
     saveTelegram(t);

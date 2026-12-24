@@ -6,11 +6,16 @@
 //   ERROR <text>
 // It reads only transcript files changed since the last beat, never prints a URL, a code block or
 // a credential-shaped string, and saves the new beat time itself.
+//
+// Answered questions: a session's question is dropped the moment you write into that
+// session after it, and such a line reads REPLIED. Questions already sent to your phone are listed as
+// STILL OPEN or ANSWERED, from the files in state\questions. questions.mjs holds how that is worked out.
 // Flags: --since-minutes N (ignore saved state, look back N minutes), --dry (do not save the beat time)
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { scan, spokeAt, refreshQuestions, DIGEST_SESSIONS } from "./questions.mjs";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATE = path.join(ROOT, "state");
@@ -51,37 +56,37 @@ try {
 
   const rows = [];
   for (const { file, mtime } of changed) {
-    let first = "", firstTs = 0, model = "", cwd = "", lastText = "", recap = "", ask = "", lastType = "";
-    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-      if (!line) continue; let r; try { r = JSON.parse(line); } catch { continue; }
-      if (r.cwd && !cwd) cwd = r.cwd;
-      if (r.timestamp && !firstTs) firstTs = Date.parse(r.timestamp);
-      if (r.type === "user" && r.message && !first) {
-        const c = r.message.content; first = typeof c === "string" ? c : (Array.isArray(c) ? (c.find((x) => x.type === "text") || {}).text || "" : "");
-      }
-      if (r.type === "assistant" && r.message) {
-        model = r.message.model || model;
-        for (const part of r.message.content || []) {
-          if (part.type === "text" && part.text.trim()) lastText = part.text;
-          if (part.type === "tool_use" && /wrap_up$/.test(part.name || "")) { recap = part.input?.recap || ""; ask = part.input?.ask || ""; }
-        }
-      }
-      if (r.type === "assistant" || r.type === "user") lastType = r.type;
-    }
+    const s = scan(file);
+    const { first, firstTs, model, cwd, lastText, recap, ask } = s;
     const sched = (first.match(/<scheduled-task name="([^"]+)"/) || [])[1] || null;
     if (sched === "heartbeat-check-in") continue;       // never report on itself
     if (path.basename(cwd || "") === path.basename(ROOT)) continue;      // sessions run in the Heartbeat folder itself
-    const running = now - mtime < 90 * 1000;
-    const report = clean(recap || lastText).slice(0, 240);
+    // The owner's own message is the newest thing in the session: they have answered, and the session's last
+    // report is from before that answer. For 20 minutes after it the session counts as working on it.
+    const replied = s.replied;
+    const running = now - mtime < 90 * 1000 || (replied && now - s.personTs < 20 * 60 * 1000);
+    const report = replied
+      ? `The owner replied in this session at ${hhmm(s.personTs)}: "${clean(s.personText).slice(0, 90)}". The session is acting on that. Whatever it asked before is answered.`
+      : clean(recap || lastText).slice(0, 240);
     rows.push({
       kind: sched ? "routine" : "working", name: sched || "working session", folder: path.basename(cwd || "") || "?",
-      model: model.replace("claude-", ""), from: firstTs, to: mtime, running, ask: clean(ask).slice(0, 120), report,
-      needs: !running && (Boolean(ask) || NEEDS.test(report)),
+      model: model.replace("claude-", ""), from: firstTs, to: mtime, running, replied, ask: replied ? "" : clean(ask).slice(0, 120), report,
+      needs: !running && !replied && (Boolean(ask) || NEEDS.test(report)),
+      ref: path.basename(file, ".jsonl").slice(0, 8), cliSessionId: path.basename(file, ".jsonl"), file, cwd, spokeMs: spokeAt(s),
     });
   }
 
   if (!dry) fs.writeFileSync(LAST, JSON.stringify({ at: new Date(now).toISOString(), beat }, null, 2));
+  // Questions already sent to the phone: which are still open, and which have been answered since.
+  const asked = refreshQuestions(now, !dry);
   if (rows.length === 0) { console.log("SKIP"); process.exit(0); }
+  // Which session each ref names, so send-brief.mjs can record who asked a question and look once more
+  // whether it was answered in the minutes between this digest and the send.
+  if (!dry) {
+    const map = {};
+    for (const r of rows) map[r.ref] = { cliSessionId: r.cliSessionId, file: r.file, name: r.name, kind: r.kind, folder: r.folder, cwd: r.cwd, ask: r.ask, spokeMs: r.spokeMs };
+    try { fs.writeFileSync(DIGEST_SESSIONS, JSON.stringify({ at: new Date(now).toISOString(), sessions: map }, null, 2)); } catch {}
+  }
 
   rows.sort((a, b) => a.to - b.to);
   const working = rows.filter((r) => r.kind === "working");
@@ -103,7 +108,15 @@ try {
   for (const f of fs.readdirSync(path.join(STATE, "proposals"))) { if (!f.endsWith(".json")) continue; try { const p = JSON.parse(fs.readFileSync(path.join(STATE, "proposals", f), "utf8")); if (p.status === "open" && p.source !== "ambition" && new Date(p.expires || 0).getTime() > now) waiting++; } catch {} }
   out.push(`NEXT PROPOSAL: P${nextP} | proposals made today: ${openToday} of 6 | still waiting for an answer: ${waiting}`);
   for (const r of rows.slice(-37)) {
-    out.push(`- [${r.kind}] ${r.name} | ${r.folder} | ${r.model} | ${hhmm(r.from)} to ${hhmm(r.to)} | ${r.running ? "RUNNING" : "ended"}${r.needs ? " | FLAG" : ""}${r.ask ? ` | asks: ${r.ask}` : ""} | ${r.report || "(no report text)"}`);
+    out.push(`- [${r.kind}] ${r.name} | ${r.folder} | ${r.model} | ${hhmm(r.from)} to ${hhmm(r.to)} | ${r.running ? "RUNNING" : "ended"}${r.replied ? " | REPLIED" : ""}${r.needs ? " | FLAG" : ""} | ref ${r.ref}${r.ask ? ` | asks: ${r.ask}` : ""} | ${r.report || "(no report text)"}`);
+  }
+  if (asked.open.length) {
+    out.push("STILL OPEN (questions already sent to the owner and not answered; a still open line may name only these):");
+    for (const q of asked.open.slice(-6)) out.push(`- ${clean(q.title).slice(0, 60)} | asked ${hhmm(q.sentMs)} | ${clean(q.ask).slice(0, 140)}`);
+  }
+  if (asked.settled.length) {
+    out.push("ANSWERED OR OVER SINCE THE LAST BEAT (never ask these again and never list them as open):");
+    for (const q of asked.settled.slice(-6)) out.push(`- ${clean(q.title).slice(0, 60)} | ${q.status === "answered" ? `answered ${q.answeredHow || "in the app"} at ${hhmm(q.answeredMs)}` : q.status} | ${clean(q.ask).slice(0, 100)}`);
   }
   console.log(out.join("\n"));
 } catch (e) {

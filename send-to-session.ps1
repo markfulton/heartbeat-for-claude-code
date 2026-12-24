@@ -2,7 +2,9 @@
 # It opens the session by the app's own link, checks from the app's record that this exact session is the one
 # in front, places the text in the message box through Windows accessibility, re-reads it, and only then sends.
 # It never touches a trust box, a permission prompt or any menu.
-param([string]$SessionId, [string]$Text, [string]$RecordFile = '', [string]$Log = '')
+# -KeepDraft: when the message box already holds unsent text, stop and leave it. Used for a session that
+# Heartbeat did not start itself, where that text can be something the person is still typing.
+param([string]$SessionId, [string]$Text, [string]$RecordFile = '', [string]$Log = '', [switch]$KeepDraft)
 function Say($m) { $line = "$(Get-Date -Format 'HH:mm:ss') [locked=$([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))] $m"; $line; if ($Log) { Add-Content -Path $Log -Value $line } }
 if ($SessionId -notmatch '^local_[0-9a-f-]{36}$') { Say "STOP: bad session id"; return }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -63,6 +65,7 @@ try {
   $edit = Prompt
   if (-not $edit) { Say "STOP: the message box went away"; return }
   $had = (ReadEdit $edit).Trim()
+  if ($had -and $KeepDraft) { Say "STOP: the message box holds unsent text ($($had.Length) chars); left as it is"; return }
   if ($had) { Say "note: the message box held unsent text ($($had.Length) chars); it is replaced" }
   try { $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($flat) } catch { Say "STOP: could not place the text: $($_.Exception.Message)"; return }
   Start-Sleep -Milliseconds 900

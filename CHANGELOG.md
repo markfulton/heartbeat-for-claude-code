@@ -1,5 +1,21 @@
 # Heartbeat changelog
 
+## 0.16.0
+
+Your reply to a question now goes into the session that asked it, and a question you already answered is not asked again.
+
+- When a check in passes on a question from one of your sessions, your reply by message is put into that session. It has the right folder and the whole conversation. Before, a reply started a new session.
+- With the hosted connection, a short reply such as "Yes" or "Go ahead" is matched to its question. With your own Telegram bot, reply to the message itself: swipe it, or press and hold it and choose Reply.
+- If that session has words in its message box that you have not sent, they are left as they are. Your reply then opens a new session that is told which session asked and in which folder.
+- A check in no longer asks something you already answered in the app. Your own message in a session settles its question, and Heartbeat looks once more right before it sends.
+- A question you answered is not listed again as still open.
+- Fixed: a request could be typed into a new chat and never sent when the display had switched itself off. Heartbeat now wakes the display first and keeps it on until the request is sent.
+- Fixed: Heartbeat could bring a browser window forward when one of its tabs had "Claude" in the title. It now matches only the Claude app's own windows.
+- A start from a message always runs on this computer. If the new chat is set to run in the cloud or on another machine, Heartbeat sets it back to Local first, and sends nothing if it cannot.
+- Ultracode is switched off for a start from a message when an earlier chat left it on.
+- The folder menu opens once for a start, not three times, when the right folder is already chosen.
+- The check in instructions changed. After the update, say "Finish the Heartbeat update" in the Claude app once.
+
 ## 0.15.0
 
 Heartbeat now tells you when a newer version is out, and installs it from your phone.

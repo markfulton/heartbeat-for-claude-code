@@ -30,6 +30,20 @@ public static class HBAppWin {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO i);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+  [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint f);
+  // Seconds since the last key press or pointer move. Longer than the display timeout means the display is off.
+  public static int IdleSeconds() {
+    LASTINPUTINFO i = new LASTINPUTINFO(); i.cbSize = 8;
+    if (!GetLastInputInfo(ref i)) return -1;
+    return (int)(((uint)Environment.TickCount - i.dwTime) / 1000);
+  }
+  // Moves the pointer one pixel and back. Windows turns a sleeping display on for that, as for a real move.
+  public static void Nudge() { mouse_event(0x0001, 1, 0, 0, UIntPtr.Zero); mouse_event(0x0001, -1, 0, 0, UIntPtr.Zero); }
+  // Asks Windows to keep the display on (true) or to go back to its own timeout (false).
+  public static void KeepOn(bool on) { SetThreadExecutionState(on ? 0x80000003u : 0x80000000u); }
   // Focus, asked through the input queue of whichever window has it now. Windows refuses a plain request
   // from a background program.
   public static bool Front(IntPtr h) {
@@ -59,20 +73,40 @@ public static class HBAppWin {
 $script:AppRoot = [System.Windows.Automation.AutomationElement]::RootElement
 $script:AppPinned = @{}   # windows this run raised, so only those are lowered again
 $script:AppPrevFront = [IntPtr]::Zero
+$script:AppIdleBefore = -1   # seconds without input when the run began (set by AppRemember)
+$script:AppWokeAt = $null
 
-# The app's windows, found by its process (the title can be a session name).
+# The app's windows, found by its process only. Never by title: a browser tab titled "... - Claude" matched
+# that way, and the helper raised and focused the browser too (2026-12-24).
 function AppWins {
   $ids = @(Get-Process claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -notmatch 'claude-code' } | ForEach-Object { $_.Id })
-  @($script:AppRoot.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -match 'Chrome_WidgetWin' -and (($ids -contains $_.Current.ProcessId) -or $_.Current.Name -match 'Claude') })
+  @($script:AppRoot.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -match 'Chrome_WidgetWin' -and ($ids -contains $_.Current.ProcessId) })
 }
 function AppHandles { @(AppWins | ForEach-Object { [IntPtr]$_.Current.NativeWindowHandle } | Where-Object { $_ -ne [IntPtr]::Zero }) }
 
 # Call once before the first AppShow: remembers which window had focus, so it can be given back. A window
 # that is not visible (a hidden console) is not remembered.
-function AppRemember { $fg = [HBAppWin]::GetForegroundWindow(); if ((AppHandles) -notcontains $fg -and [HBAppWin]::IsWindowVisible($fg)) { $script:AppPrevFront = $fg } }
+function AppRemember {
+  $script:AppIdleBefore = [HBAppWin]::IdleSeconds()
+  $fg = [HBAppWin]::GetForegroundWindow(); if ((AppHandles) -notcontains $fg -and [HBAppWin]::IsWindowVisible($fg)) { $script:AppPrevFront = $fg }
+}
+
+# Screen off fix: a request could be typed into a new chat and never sent when Windows had switched the
+# display off (idle timeout). The app's window had focus and nothing covered it, yet the app went on reporting
+# the screen it showed before, so the helper never saw the new chat. The likely cause is that the app does not
+# redraw while the display is off, the same as when a window covers it (not proven). So every AppShow also
+# wakes the display with a one pixel pointer move and asks Windows to keep it on until AppRelease. The pointer
+# move repeats at most every 3 seconds. The helpers log how long the computer had been without input ("idle
+# before"), so a failure shows whether the display was off.
+function AppWake {
+  if ($script:AppWokeAt -and ((Get-Date) - $script:AppWokeAt).TotalSeconds -lt 3) { return }
+  $script:AppWokeAt = Get-Date
+  try { [HBAppWin]::KeepOn($true); [HBAppWin]::Nudge() } catch {}
+}
 
 # Restore, raise above the other windows and take focus. Safe to call again and again.
 function AppShow {
+  AppWake
   foreach ($h in (AppHandles)) {
     if ([HBAppWin]::IsIconic($h)) { [void][HBAppWin]::ShowWindow($h, 9) } else { [void][HBAppWin]::ShowWindow($h, 5) }
     if (-not [HBAppWin]::IsPinned($h)) { [HBAppWin]::Pin($h); $script:AppPinned["$h"] = $h }
@@ -86,6 +120,7 @@ function AppState {
 }
 # Undo the raise. With -GiveBack, also hand focus back to the window that had it before the run.
 function AppRelease([switch]$GiveBack) {
+  try { [HBAppWin]::KeepOn($false) } catch {}
   foreach ($h in @($script:AppPinned.Values)) { if ([HBAppWin]::IsWindow($h)) { [HBAppWin]::Unpin($h) } }
   $script:AppPinned = @{}
   if ($GiveBack -and $script:AppPrevFront -ne [IntPtr]::Zero -and [HBAppWin]::IsWindowVisible($script:AppPrevFront)) { [void][HBAppWin]::Front($script:AppPrevFront) }
