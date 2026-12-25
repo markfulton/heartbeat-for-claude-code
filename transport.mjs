@@ -22,7 +22,7 @@
 // Standalone mode keeps everything on this computer: the bot token and your chat id live in
 // state/telegram.json, which is never printed. It handles button taps and plain requests. It does
 // not read a sentence to work out whether it is a follow up to running work: every plain message
-// starts a new session. That, text message and the two click setup are the hosted service.
+// starts a new session. That and the two click setup are the hosted service.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
