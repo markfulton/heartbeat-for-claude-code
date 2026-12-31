@@ -1,5 +1,15 @@
 # Heartbeat changelog
 
+## 0.16.1
+
+Fixed: a Start could be typed into a new chat and never sent when it named a folder the Claude app does not show in its folder list.
+
+- The app's folder list shows only the folders you used most recently. A suggestion that named any other folder found nothing to choose, and Heartbeat stopped before pressing Send.
+- Heartbeat now also looks in the app's saved environments. A saved environment with that name is chosen, with capitals, spaces and punctuation ignored.
+- When the app has neither a folder nor a saved environment with that name, the session starts in your usual folder (`direct.folder` in `state\config.json`) and is told which folder the work belongs in. Before, nothing started.
+- A request you send by message is not changed: it already opens in your usual folder.
+- After updating, the scheduled task needs no change.
+
 ## 0.16.0
 
 Your reply to a question now goes into the session that asked it, and a question you already answered is not asked again.

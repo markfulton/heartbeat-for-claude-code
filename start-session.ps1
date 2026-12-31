@@ -2,8 +2,13 @@
 # optionally picks a recent folder and a model and effort in the composer's own menus through Windows
 # accessibility, verifies what the composer shows, then presses Send. Never touches a trust box.
 param([string]$Label, [string]$Prompt, [string]$FolderName = '', [string]$Model = '', [string]$Effort = '',
-      [string]$WaitFile = '', [int]$WaitSeconds = 60, [int]$DelaySeconds = 0, [string]$Log = '', [switch]$NoSend)
+      [string]$WaitFile = '', [int]$WaitSeconds = 60, [int]$DelaySeconds = 0, [string]$Log = '', [switch]$NoSend,
+      [string]$FallbackFolder = '')
 function Say($m) { $line = "$(Get-Date -Format 'HH:mm:ss') [locked=$([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))] $m"; $line; if ($Log) { Add-Content -Path $Log -Value $line } }
+# With no -FallbackFolder given, the fallback is the folder that message requests use (direct.folder in
+# state\config.json beside this file). Pass -FallbackFolder none to have no fallback.
+if (-not $FallbackFolder) { try { $FallbackFolder = "$((Get-Content -Raw (Join-Path $PSScriptRoot 'state\config.json') | ConvertFrom-Json).direct.folder)" } catch { $FallbackFolder = '' } }
+if ($FallbackFolder -eq 'none') { $FallbackFolder = '' }
 if ($DelaySeconds) { Start-Sleep -Seconds $DelaySeconds }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]; $root = $A::RootElement
@@ -39,6 +44,60 @@ function IsOn($el) { try { "$($el.GetCurrentPattern([System.Windows.Automation.T
 # The folder's own box: the unticked one carries the "add to this session" words, the ticked one only the name.
 function FolderBox($name) { @(FolderBoxes | Where-Object { $_.Current.Name -like "$name , *" -or ($_.Current.Name -eq $name -and (IsOn $_)) })[0] }
 function MenuEntry($name) { @(All | Where-Object { (Kind $_) -eq 'ControlType.MenuItem' -and $_.Current.Name -eq $name })[0] }
+# Saved environment fix (0.16.1). The menu's "Folders" list holds only the eight or so folders used most
+# recently. A start that named any other folder found no box to tick and stopped before Send, even when the
+# app knew the place as a saved environment. Saved environments on this computer are in the "Environments"
+# list of the same menu, a few shown and the rest behind "Show N more". Each is a radio button
+# "<name> , edit environment, ...". Choosing one sets the button to "Environment: <name>", and a freshly
+# opened menu then shows one ticked box with that name, the same as for a folder. So when no folder box
+# carries the wanted name, a saved environment with that name is chosen. When the app has neither, the start
+# uses -FallbackFolder (the folder every message request uses) and no longer stops.
+function Norm($s) { ("$s" -replace '[^A-Za-z0-9]', '').ToLower() }
+function EnvName($el) { ($el.Current.Name -split ' , edit environment')[0] }
+# A saved environment on this computer. "<name> , environment settings" entries are a different kind and are left alone.
+function EnvRadio($name) {
+  $list = @(All | Where-Object { (Kind $_) -eq 'ControlType.RadioButton' -and $_.Current.Name -like '* , edit environment*' })
+  $hit = @($list | Where-Object { (EnvName $_) -eq $name })[0]
+  if (-not $hit) { $hit = @($list | Where-Object { (Norm (EnvName $_)) -eq (Norm $name) })[0] }
+  $hit
+}
+function MoreEnvs { @(All | Where-Object { (Kind $_) -eq 'ControlType.MenuItem' -and $_.Current.Name -match '^Show \d+ more' })[0] }
+# Chooses a folder, or failing that a saved environment, by name. Sets $script:Chosen to the name the ticked box
+# carries afterwards, or to '' when the app's menu offers no such place. Leaves the menu open or closed as the
+# app left it; the caller reads the choice back from a freshly opened menu.
+$script:Chosen = ''
+function ChoosePlace($name) {
+  $script:Chosen = ''
+  if (-not (MenuEntry 'Folders') -and -not (FolderBoxes).Count) { Expand (PlaceBtn) }
+  $box = FolderBox $name
+  if (-not $box) { $more = MenuEntry 'Folders'; if ($more) { Expand $more; $box = FolderBox $name } }
+  if ($box) {
+    if (-not (IsOn $box)) {
+      # Ticking a folder replaces the chosen one and closes the menu.
+      $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep -Milliseconds 1300
+      Say "chose folder '$name'"
+    }
+    $script:Chosen = $name; return
+  }
+  $envs = MenuEntry 'Environments'
+  if (-not $envs) { return }
+  Expand $envs
+  $r = EnvRadio $name
+  if (-not $r) {
+    $m = MoreEnvs
+    if ($m) {
+      try { $m.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { try { Expand $m } catch {} }
+      Start-Sleep -Milliseconds 1100
+      $r = EnvRadio $name
+    }
+  }
+  if (-not $r) { return }
+  $en = EnvName $r
+  $sel = $false; try { $sel = $r.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } catch {}
+  if (-not $sel) { $r.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 1400 }
+  Say "chose saved environment '$en' (no folder box named '$name')"
+  $script:Chosen = $en
+}
 # The model menu's "Effort <level>" entry, and a step that leaves the model menu and its Effort list open.
 function EffortItem { @(All | Where-Object { (Kind $_) -eq 'ControlType.MenuItem' -and $_.Current.Name -like 'Effort *' })[0] }
 function EffortOpen {
@@ -133,20 +192,23 @@ try {
     Say "folder already: $((PlaceBtn).Current.Name) ticked=1 ok=True trustBox=$(Trust)"
   } elseif ($FolderName -and $oneMenu) {
     # The menu is still open from the look above.
-    if (-not (MenuEntry 'Folders') -and -not (FolderBoxes).Count) { Expand (PlaceBtn) }
-    $box = FolderBox $FolderName
-    if (-not $box) { $more = MenuEntry 'Folders'; if ($more) { Expand $more; $box = FolderBox $FolderName } }
-    if (-not $box) { Say "folder '$FolderName' is not in the menu's folder list" }
-    elseif (-not (IsOn $box)) {
-      # Ticking a folder replaces the chosen one and closes the menu.
-      $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep -Milliseconds 1300
-      Say "chose folder '$FolderName'"
+    ChoosePlace $FolderName
+    $want = $script:Chosen
+    if (-not $want) {
+      Say "'$FolderName' is not in the menu's folder list or its saved environments"
+      if ($FallbackFolder -and $FallbackFolder -ne $FolderName) {
+        # From a closed menu, so the lists are read fresh.
+        $pb = PlaceBtn; if ($pb) { Collapse $pb }
+        ChoosePlace $FallbackFolder
+        $want = $script:Chosen
+        if ($want) { Say "FALLBACK: starting in '$want' instead of '$FolderName'" } else { Say "'$FallbackFolder' is not in the menu either" }
+      }
     }
-    # Read it back from a freshly opened menu: the wanted folder is ticked, and no other folder is.
+    # Read it back from a freshly opened menu: the wanted place is ticked, and no other is.
     $pb = PlaceBtn; if ($pb) { Collapse $pb }
     Expand (PlaceBtn)
     $on = @(FolderBoxes | Where-Object { IsOn $_ })
-    $boxOk = ($on.Count -eq 1) -and ($on[0].Current.Name -eq $FolderName)
+    $boxOk = [bool]$want -and ($on.Count -eq 1) -and ($on[0].Current.Name -eq $want)
     $pb = PlaceBtn; if ($pb) { Collapse $pb }
     Say "folder now: $((PlaceBtn).Current.Name) ticked=$($on.Count) ok=$boxOk trustBox=$(Trust)"
     if (Trust) { Say "STOP: trust box after folder choice; not pressing anything"; return }

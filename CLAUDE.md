@@ -50,7 +50,7 @@ It starts in shadow mode: briefs are written to `state/brief-latest.md` and noth
 
 ## 6. Choose the folder for new work
 
-Ask which folder new work from their phone should open in. It must already appear in the desktop app's recent folders. Put its name, exactly as the app shows it, in `state/config.json` under `direct.folder`.
+Ask which folder new work from their phone should open in. It must already appear in the desktop app's recent folders or be one of its saved environments. Put its name, exactly as the app shows it, in `state/config.json` under `direct.folder`.
 
 Then tell them, in these words or close to them:
 

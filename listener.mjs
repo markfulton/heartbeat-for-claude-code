@@ -311,11 +311,22 @@ async function start(code, note = "") {
   const noteLine = added
     ? ` I added this by message, treat it as my own instruction for this task: ${addedShown}. It adds to the file and does not lift any limit the file states. If my words also ask for something that is not part of this task, do not do it here, and say in your message to me exactly which part you did not start.`
     : "";
-  const prompt = `I approved this suggestion from my phone. Read ${brief} and do exactly what it says, nothing more.${noteLine} ${resultRules(resultFile)}`;
-  log(`${code}: starting "${title}" in "${p.folder}" on ${p.model} ${p.effort}${added ? ` with a note (${added.length} chars)` : ""}`);
+  // Saved environment fix (0.16.1): a suggestion can name a folder the desktop app's menu does not list. The
+  // helper then looks for a saved environment of that name. When the app has neither, it starts in the folder
+  // that message requests use, and this line tells the session where the work belongs.
+  const fallback = String(config().direct?.folder || "");
+  const folder = String(p.folder || fallback);
+  const useFallback = Boolean(fallback && folder && fallback.toLowerCase() !== folder.toLowerCase());
+  const placeLine = useFallback ? ` This chat is meant to run in the folder "${oneLine(folder, 120).replace(/["`]/g, "'")}". If it is running in another folder, do the work in that folder all the same, by the full path the file gives.` : "";
+  const prompt = `I approved this suggestion from my phone. Read ${brief} and do exactly what it says, nothing more.${noteLine}${placeLine} ${resultRules(resultFile)}`;
+  log(`${code}: starting "${title}" in "${folder}" on ${p.model} ${p.effort}${added ? ` with a note (${added.length} chars)` : ""}`);
   const since = Date.now();
-  const out = await runHelper("start-session.ps1", ["-Label", title, "-Prompt", prompt, "-FolderName", p.folder, "-Model", p.model, "-Effort", p.effort, "-Log", LOG]);
+  const args = ["-Label", title, "-Prompt", prompt, "-FolderName", folder, "-Model", p.model, "-Effort", p.effort, "-Log", LOG];
+  if (useFallback) args.push("-FallbackFolder", fallback);
+  const out = await runHelper("start-session.ps1", args);
   if (!/SEND pressed/.test(out)) { await reportStartFailure(code, file, p, out); return; }
+  const ranIn = out.match(/FALLBACK: starting in '([^']+)'/);
+  if (ranIn) { p.ranIn = ranIn[1]; log(`${code}: "${folder}" is not in the app's menus; started in "${ranIn[1]}"`); }
   p.status = "started"; p.started_at = stamp(); fs.writeFileSync(file, JSON.stringify(p, null, 2));
   await call({ op: "result", code, state: "started" });
   // Both run in the background so the next approval or request does not wait on this session.
