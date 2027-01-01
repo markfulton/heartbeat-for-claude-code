@@ -51,6 +51,7 @@ Most people should not. The hosted version is the same program with the setup do
 | Briefs on what finished and what needs you | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Start and Skip buttons | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Start new work with a plain sentence | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
+| Choose the model, effort and folder in your message | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Ambitious mode: next steps toward your goals, up to 3 times a day | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Pictures with your updates: up to 3 images with a summary | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
 | Send it a picture: a photo with your words as the caption | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes | <img src="assets/yes.svg" width="16" height="16" alt="Yes" align="top"> Yes |
@@ -107,6 +108,7 @@ If step 2 to step 5 is more than you wanted to do, [the hosted version skips the
 - A small listener runs in the background and checks every few seconds whether you sent something. It uses no model tokens while it waits.
 - A check once a minute restarts the listener if it ever stops, so a reply from your phone is not left waiting.
 - When you approve or ask for something, it opens a session in the desktop app by filling in the message box and pressing Send, the same as you would.
+- Your words can choose the model, the effort and the folder: "start a new session using Fable 5.2 high", or "in Client Sites, fix the footer". One line comes back that says what was set. A name the app does not have never stops a start.
 - A scheduled check in reads your recent session history and writes you a short brief. It uses your Claude plan each time it runs.
 - You can send a picture too. Send a photo to the bot with your words as the caption and the session opens the image before it acts. One picture per message.
 - A session can send up to 3 pictures with its summary, such as a screenshot of a page that just went live or a chart. They arrive in Telegram right after the message.
@@ -120,6 +122,7 @@ If step 2 to step 5 is more than you wanted to do, [the hosted version skips the
 | `connect.mjs` | Connects the computer to a hosted account with a one time code |
 | `beat.mjs` | Reads what your sessions did since the last check. No model tokens |
 | `questions.mjs` | Keeps which session asked you what, so an answered question is not asked again and your reply goes into the session that asked. No model tokens |
+| `picks.mjs` | Reads the model, the effort and the folder your message names, before the session starts. No model tokens |
 | `routine.md` | The scheduled check in that writes the brief and the proposals |
 | `ambition.mjs` | Ambitious mode: reads your goals, decides when suggestions are due and refuses repeats. No model tokens |
 | `send-brief.mjs` | Sends the brief, with any suggestions and their Start and Skip buttons |

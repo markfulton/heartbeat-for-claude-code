@@ -1,5 +1,21 @@
 # Heartbeat changelog
 
+## 0.17.0
+
+Your words now choose the model, the effort and the folder. Send "start a new session using Fable 5.2 high" and the session starts on that model at that effort.
+
+- Name a model the way you would say it: "using Fable 5.2 high", "on opus", "use sonnet for this: tidy the notes". A model you only write about, as in "write a post about Opus 5.6", changes nothing.
+- Name a folder or a saved environment: "in Client Sites, fix the footer" or "in the shop folder". Capitals, spaces and punctuation are ignored.
+- When your words set something, one line comes back that says what the session started on and where.
+- A name the Claude app does not have never stops a start. The session starts on your usual model or in your usual folder, and the line says which name was not found.
+- "From now on use Fable 5.2 high" changes what your later requests start with, and starts no session. It writes `direct` in `state\config.json`. Only a model, a level and a folder the app has shown are written.
+- A note you send with a Start is read the same way, for that one start.
+- A reply that goes into a session that is already running keeps that session's model. Your answer to a question a session asked always goes to that session, whatever it says.
+- Heartbeat learns the names from the app's own menus as it starts sessions and keeps them in `state\menus.json`. Until it has seen the model menu it knows Opus, Fable, Sonnet and Haiku.
+- For a short name, add it under `places` in `state\config.json`, for example `"places": { "shop": "Client Sites" }`.
+- Fixed: a usual model set without an effort could stop a start before Send. The model is now checked by its name.
+- After updating, the scheduled task needs no change.
+
 ## 0.16.1
 
 Fixed: a Start could be typed into a new chat and never sent when it named a folder the Claude app does not show in its folder list.

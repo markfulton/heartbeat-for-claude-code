@@ -1,9 +1,10 @@
 ﻿# start-session.ps1 : Opens a new desktop session composer by link (never with a folder in the link),
 # optionally picks a recent folder and a model and effort in the composer's own menus through Windows
 # accessibility, verifies what the composer shows, then presses Send. Never touches a trust box.
+# It also writes the names those menus offer to state\menus.json, for picks.mjs to match your words against.
 param([string]$Label, [string]$Prompt, [string]$FolderName = '', [string]$Model = '', [string]$Effort = '',
       [string]$WaitFile = '', [int]$WaitSeconds = 60, [int]$DelaySeconds = 0, [string]$Log = '', [switch]$NoSend,
-      [string]$FallbackFolder = '')
+      [string]$FallbackFolder = '', [string]$MenusFile = '')
 function Say($m) { $line = "$(Get-Date -Format 'HH:mm:ss') [locked=$([bool](Get-Process LogonUI -ErrorAction SilentlyContinue))] $m"; $line; if ($Log) { Add-Content -Path $Log -Value $line } }
 # With no -FallbackFolder given, the fallback is the folder that message requests use (direct.folder in
 # state\config.json beside this file). Pass -FallbackFolder none to have no fallback.
@@ -62,6 +63,41 @@ function EnvRadio($name) {
   $hit
 }
 function MoreEnvs { @(All | Where-Object { (Kind $_) -eq 'ControlType.MenuItem' -and $_.Current.Name -match '^Show \d+ more' })[0] }
+# Menu record (0.17.0). The listener reads a message for a model, an effort and a folder ("start a new
+# session using Fable 5.2 high"), so it needs the names the app's own menus offer. Whatever a start sees while
+# a menu is open is kept here and written to state\menus.json when the start ends. The model list and each
+# model's effort list replace what the file held; folders and saved environments are added to it, because one
+# look at the menu shows only part of them.
+if (-not $MenusFile) { $MenusFile = Join-Path $PSScriptRoot 'state\menus.json' }
+$script:Seen = @{ models = @(); folders = @(); environments = @(); efforts = @{} }
+$script:SawMoreModels = $false
+function See($key, $names) { foreach ($n in @($names)) { $n = "$n".Trim(); if ($n -and ($script:Seen[$key] -notcontains $n)) { $script:Seen[$key] += $n } } }
+function SeePlaces {
+  try {
+    See 'folders' (@(FolderBoxes | ForEach-Object { ($_.Current.Name -split ' , ')[0] }))
+    See 'environments' (@(All | Where-Object { (Kind $_) -eq 'ControlType.RadioButton' -and $_.Current.Name -like '* , edit environment*' } | ForEach-Object { EnvName $_ }))
+  } catch {}
+}
+function RadioNames { @(All | Where-Object { (Kind $_) -eq 'ControlType.RadioButton' } | ForEach-Object { "$($_.Current.Name)".Trim() } | Where-Object { $_ }) }
+function SaveSeen {
+  try {
+    $old = $null; if (Test-Path $MenusFile) { try { $old = Get-Content -Raw $MenusFile -ErrorAction Stop | ConvertFrom-Json } catch {} }
+    $out = [ordered]@{ at = (Get-Date -Format 's'); models = @(); efforts = [ordered]@{}; folders = @(); environments = @() }
+    # The menu's first list is always seen whole. The older models behind "More models" are seen only when a
+    # start asks for one, so until that list is opened again the ones recorded earlier are kept.
+    $models = @($script:Seen.models)
+    if ($old -and $old.models -and -not $script:SawMoreModels) { foreach ($n in @($old.models)) { if ($models -notcontains $n) { $models += $n } } }
+    $out.models = @($models)
+    if ($old -and $old.efforts) { foreach ($pr in $old.efforts.PSObject.Properties) { $out.efforts[$pr.Name] = @($pr.Value) } }
+    foreach ($k in @($script:Seen.efforts.Keys)) { if (@($script:Seen.efforts[$k]).Count) { $out.efforts[$k] = @($script:Seen.efforts[$k]) } }
+    foreach ($key in 'folders', 'environments') {
+      $list = @($script:Seen[$key])
+      if ($old -and $old.$key) { foreach ($n in @($old.$key)) { if ($list -notcontains $n) { $list += $n } } }
+      $out[$key] = @($list)
+    }
+    if ($out.models.Count -or $out.folders.Count -or $out.environments.Count) { ($out | ConvertTo-Json -Depth 5) | Set-Content -Path $MenusFile -Encoding UTF8 }
+  } catch {}
+}
 # Chooses a folder, or failing that a saved environment, by name. Sets $script:Chosen to the name the ticked box
 # carries afterwards, or to '' when the app's menu offers no such place. Leaves the menu open or closed as the
 # app left it; the caller reads the choice back from a freshly opened menu.
@@ -69,8 +105,9 @@ $script:Chosen = ''
 function ChoosePlace($name) {
   $script:Chosen = ''
   if (-not (MenuEntry 'Folders') -and -not (FolderBoxes).Count) { Expand (PlaceBtn) }
+  SeePlaces
   $box = FolderBox $name
-  if (-not $box) { $more = MenuEntry 'Folders'; if ($more) { Expand $more; $box = FolderBox $name } }
+  if (-not $box) { $more = MenuEntry 'Folders'; if ($more) { Expand $more; SeePlaces; $box = FolderBox $name } }
   if ($box) {
     if (-not (IsOn $box)) {
       # Ticking a folder replaces the chosen one and closes the menu.
@@ -82,12 +119,14 @@ function ChoosePlace($name) {
   $envs = MenuEntry 'Environments'
   if (-not $envs) { return }
   Expand $envs
+  SeePlaces
   $r = EnvRadio $name
   if (-not $r) {
     $m = MoreEnvs
     if ($m) {
       try { $m.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { try { Expand $m } catch {} }
       Start-Sleep -Milliseconds 1100
+      SeePlaces
       $r = EnvRadio $name
     }
   }
@@ -118,6 +157,7 @@ $full = "$Label. $Prompt"; $t0 = Get-Date
 $wasMin = @(AppHandles | Where-Object { [HBAppWin]::IsIconic($_) }).Count
 $stateBefore = AppState
 $sent = $false
+$effortMissing = $false
 AppRemember
 try {
   AppShow
@@ -178,6 +218,7 @@ try {
     } else {
       $oneMenu = [bool]((MenuEntry 'Folders') -or (FolderBoxes).Count)
       Say "place menu was: $was (one menu: $oneMenu)"
+      if ($oneMenu) { SeePlaces }
       # Fewer openings: the menu used to open three times for every start. When the wanted folder is already
       # the only one ticked, this one look is enough. The menu stays open for the folder step below.
       if ($oneMenu -and $FolderName) {
@@ -222,12 +263,45 @@ try {
     Say "folder now: $((Btn 'Folder: ').Current.Name) trustBox=$(Trust)"
     if (Trust) { Say "STOP: trust box after folder choice; not pressing anything"; return }
   }
-  if ($Model) {
+  # A model, an effort, or both (0.17.0). Either one can be empty: an empty model keeps the model the new chat
+  # already shows, and an empty effort keeps that model's level.
+  $efKey = ''
+  if ($Model -or $Effort) {
     if (-not (Btn 'Model: ')) { Say "NOT sent: the new chat has no Model menu"; return }
+    $mbWas = (Btn 'Model: ').Current.Name
+    if ($mbWas -ne "Model: $Model $Effort".Trim()) { Say "model was: $mbWas" }
+    # The models are the choices that appear when the menu opens; the app has other radio buttons of its own.
+    $preRadios = @(RadioNames)
     Expand (Btn 'Model: ')
-    Pick (@(All | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.RadioButton' -and $_.Current.Name -eq $Model })[0])
+    $modelNames = @(RadioNames | Where-Object { $preRadios -notcontains $_ }); See 'models' $modelNames
+    $mr = $null
+    if ($Model) {
+      $mr = @(All | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.RadioButton' -and $_.Current.Name -eq $Model })[0]
+      if (-not $mr) {
+        # Older models sit behind "More models".
+        $mm = MenuEntry 'More models'
+        if ($mm) {
+          try { Expand $mm } catch { try { $mm.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch {} }
+          Start-Sleep -Milliseconds 900
+          $moreNames = @(RadioNames | Where-Object { ($preRadios -notcontains $_) -and ($modelNames -notcontains $_) }); See 'models' $moreNames
+          if ($moreNames.Count) { $script:SawMoreModels = $true }
+          $modelNames += $moreNames
+          $mr = @(All | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.RadioButton' -and $_.Current.Name -eq $Model })[0]
+        }
+      }
+      # A name the menu does not offer no longer stops the helper here. The check before Send still refuses
+      # to send on the wrong model, and the listener then starts again with the usual one.
+      if ($mr) { Pick $mr } else { Say "model '$Model' not offered (the menu has: $($modelNames -join ', '))" }
+    }
     if ($Effort) {
       EffortOpen
+      # The model the levels belong to: the one asked for when the menu offers it, or the one the new chat
+      # already showed.
+      if ($mr) { $efKey = $Model }
+      if (-not $efKey) { $cur = $mbWas -replace '^Model: ', ''; $efKey = "$(@($modelNames | Where-Object { $cur -eq $_ -or $cur -like "$_ *" } | Sort-Object Length -Descending)[0])" }
+      # The effort levels this model offers: the choices that appeared when the Effort list opened, by first
+      # word ("Medium Recommended" is Medium).
+      if ($efKey) { try { $script:Seen.efforts[$efKey] = @(All | Where-Object { (Kind $_) -match 'RadioButton|MenuItem' } | ForEach-Object { "$($_.Current.Name)".Trim() } | Where-Object { $_ -and ($preRadios -notcontains $_) -and ($modelNames -notcontains $_) -and ($_ -notlike 'Effort *') -and ($_ -notlike 'More *') -and ($_ -notlike 'Enable*') } | ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -Unique) } catch {} }
       # Ultracode is a check box in the Effort list that stays on from the last chat that used
       # it. It makes a session plan and run a multi-agent workflow, which nobody asked for by message, so it
       # is switched off for a start from a message.
@@ -238,7 +312,9 @@ try {
         EffortOpen
       }
       $e = @(All | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'RadioButton|MenuItem' -and $_.Current.Name -match "^$Effort\b" })[0]
-      if ($e) { Pick $e } else { Say "effort '$Effort' not offered" }
+      # A model can offer fewer levels than another, or none. That no longer stops the start (0.17.0): the
+      # model is still checked before Send, and the level stays as the app set it.
+      if ($e) { Pick $e } else { Say "effort '$Effort' not offered$(if ($efKey) { " for $efKey" }); left as the app set it"; $effortMissing = $true }
     }
     Collapse (Btn 'Model: ')
     Say "model now: $((Btn 'Model: ').Current.Name)"
@@ -247,7 +323,15 @@ try {
   $edit = @($a | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' -and $_.Current.Name -eq 'Prompt' })[0]
   $txt = ''; if ($edit) { try { $txt = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { try { $txt = $edit.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(300) } catch {} } }
   $send = @($a | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $_.Current.Name -eq 'Send' -and $_.Current.IsEnabled })
-  $mOk = (-not $Model) -or ((Btn 'Model: ').Current.Name -eq "Model: $Model $Effort".Trim())
+  # The button reads "Model: <name> <level>". A model given without a level is checked by its name, a level
+  # given without a model by the level, and a level the model does not offer is not held against the start.
+  $mbNow = ''; $mbEl = Btn 'Model: '; if ($mbEl) { $mbNow = $mbEl.Current.Name }
+  $nameOk = (-not $Model) -or ($mbNow -eq "Model: $Model") -or ($mbNow -like "Model: $Model *")
+  if ($Model -and $Effort) { $mOk = ($mbNow -eq "Model: $Model $Effort") -or ($effortMissing -and $nameOk) }
+  elseif ($Model) { $mOk = $nameOk }
+  elseif ($Effort -and $efKey) { $mOk = $effortMissing -or ($mbNow -eq "Model: $efKey $Effort") }
+  elseif ($Effort) { $mOk = $effortMissing -or ($mbNow -like "Model: * $Effort") }
+  else { $mOk = $true }
   $eb = Btn 'Environment: '
   if ($oneMenu) {
     # One menu: a folder on this computer is ticked, and it is the only one.
@@ -289,4 +373,5 @@ try {
   # Lower the app again. After a send, hand focus back to the window that had it. After a stop, the app stays
   # in front so the waiting request is the first thing seen.
   if ($sent) { AppRelease -GiveBack } else { AppRelease }
+  SaveSeen
 }
