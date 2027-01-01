@@ -68,7 +68,7 @@ Most people should not. The hosted version is the same program with the setup do
   <a href="https://club.reinventing.ai/heartbeat?utm_source=github&utm_medium=readme&utm_campaign=heartbeat&utm_content=cta-hosted#pricing"><strong>Get Heartbeat hosted for $9 a month 👉🏼 club.reinventing.ai/heartbeat</strong></a>
 </p>
 
-Hosted Heartbeat is also included with Pro and Lifetime in [Agent Ops Club](https://club.reinventing.ai/pricing?utm_source=github&utm_medium=readme&utm_campaign=heartbeat&utm_content=included), next to the AI Employees it reports on.
+Hosted Heartbeat is also included with Pro in [Agent Ops Club](https://club.reinventing.ai/pricing?utm_source=github&utm_medium=readme&utm_campaign=heartbeat&utm_content=included), next to the AI Employees it reports on.
 
 ## What you need (both ways)
 
